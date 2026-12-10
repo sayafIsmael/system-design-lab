@@ -1,16 +1,28 @@
-# One image for every Node service; one for the gateway. Build context: repo root.
+# Images for system 01. Build context: repo root.
+# build: compiles and runs the tests · app: every Go service · gateway: Traefik · web: static files
 ARG SYSTEM=01-url-shortener
 
-FROM node:24-alpine AS app
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 COPY platform ./platform
 COPY systems ./systems
-ENV NODE_ENV=production
-USER node
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ \
+    ./platform/cli ./platform/control \
+    ./systems/01-url-shortener/services/api ./systems/01-url-shortener/services/worker
 
-FROM nginx:stable-alpine AS gateway
+FROM alpine:3 AS app
+WORKDIR /app
+COPY --from=build /out/ /app/
+COPY systems/catalog.json /app/systems/catalog.json
+USER nobody
+
+FROM traefik:v3.8 AS gateway
+ARG SYSTEM
+COPY systems/${SYSTEM}/gateway/traefik.yml systems/${SYSTEM}/gateway/dynamic.yml /etc/traefik/
+
+FROM nginx:stable-alpine AS web
 ARG SYSTEM
 COPY systems/${SYSTEM}/gateway/nginx.conf /etc/nginx/conf.d/default.conf
 COPY systems/${SYSTEM}/web /usr/share/nginx/html

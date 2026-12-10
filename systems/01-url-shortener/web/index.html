@@ -12,6 +12,7 @@
     <div class="brand"><span class="prompt">$</span> system-design-lab <span class="muted">/ 01 url-shortener</span></div>
     <div id="health" class="pills" aria-live="polite"></div>
   </header>
+  <p id="summary" class="summary muted"></p>
   <nav id="tabs">
     <button data-tab="play" class="active">Playground</button>
     <button data-tab="scenarios">Scenarios</button>
@@ -21,8 +22,11 @@
   </nav>
   <main>
     <section class="panel diagram-panel">
-      <h2>Request path</h2>
-      <div id="diagram"></div>
+      <div class="bar"><h2>Architecture</h2><span id="traffic" class="muted" hidden>Dots illustrate load, not one per request.</span></div>
+      <div class="map-scroll"><div id="diagram"></div></div>
+      <p id="detail" class="detail" aria-live="polite"></p>
+      <div id="services" class="services"></div>
+      <h3>Request path</h3>
       <ol id="hops" class="hops"><li class="muted">Shorten or trace a link to watch it travel.</li></ol>
     </section>
 
@@ -49,6 +53,7 @@
       <div class="panel">
         <div class="bar"><h2>Scenarios</h2><span id="score" class="muted"></span><button id="run-all" class="primary">Run all</button></div>
         <p class="muted">Each one sends real requests, injects real failures and compares the answer with what was expected.</p>
+        <progress id="progress" max="1" value="0" aria-label="Scenarios passed"></progress>
         <div id="scenario-list"></div>
       </div>
     </section>
@@ -77,12 +82,13 @@
     </section>
 
     <section data-view="design" hidden>
-      <div class="panel"><h2>Request flows</h2><div id="flows"></div></div>
-      <div class="panel"><h2>Decisions</h2><div class="scroll"><table id="decisions"></table></div></div>
+      <div class="panel"><h2>Request flows</h2><div id="flows" class="flows"></div></div>
+      <div class="panel"><h2>Technology choices</h2><div id="tech" class="cards"></div></div>
+      <div class="panel"><h2>Decisions</h2><div id="decisions" class="cards"></div></div>
     </section>
 
     <section data-view="catalog" hidden>
-      <div class="panel"><h2>Roadmap</h2><div class="scroll"><table id="catalog"></table></div></div>
+      <div class="panel"><h2>Roadmap</h2><div id="catalog" class="cards"></div></div>
     </section>
   </main>
 </body>

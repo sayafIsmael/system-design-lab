@@ -15,7 +15,9 @@
 
 ## Still open for system 01
 
-- [ ] First run on a real Docker engine, then commit measured results
+- [x] First run on a real Docker engine, with measured results
+- [x] Backend ported to Go, gateway moved to Traefik
+- [ ] Remove the unused TypeScript files and npm setup
 - [ ] Prometheus and Grafana as an optional profile
 - [ ] Manim animation of cache-aside and base62 encoding
 - [ ] Choose a licence before publishing

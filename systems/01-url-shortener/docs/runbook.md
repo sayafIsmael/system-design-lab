@@ -7,4 +7,4 @@
 | 503 on new links | `lab status` | Database is unreachable: `heal`, or `lab start postgres` |
 | Click counts lag | stream length in `lab status` | `lab logs worker` |
 | One instance down | `lab logs api-1` | `lab start api-1`; the gateway uses the other meanwhile |
-| Restarted instance gets no traffic | `lab logs gateway` | `docker compose restart gateway`, so it resolves the new address |
+| Restarted instance gets no traffic | `lab logs gateway` | Wait a few seconds for the health check, then `docker compose restart gateway` |

@@ -1,0 +1,24 @@
+# Edge, static settings. Routes are in dynamic.yml.
+# No dashboard and no Docker socket: nothing here can control the host.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      middlewares:
+        - security-headers@file
+  ping:
+    address: "127.0.0.1:8082"
+
+ping:
+  entryPoint: ping
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+
+log:
+  level: WARN

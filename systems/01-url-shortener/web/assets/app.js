@@ -1,18 +1,8 @@
 // Plain ES modules, no build step (ADR 0001). All text goes in through textContent.
-const $ = (selector) => document.querySelector(selector);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function h(tag, props = {}, ...children) {
-  const el = tag.startsWith('svg:')
-    ? document.createElementNS('http://www.w3.org/2000/svg', tag.slice(4))
-    : document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else if (value !== undefined && value !== false) el.setAttribute(key, value);
-  }
-  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined));
-  return el;
-}
+import { lineChart, sparkline } from './charts.js';
+import { animateTrace, drawDiagram, select, setStates, setTraffic } from './diagram.js';
+import { $, h, sleep, table } from './dom.js';
+import { drawTech } from './tech.js';
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -24,79 +14,76 @@ async function api(path, options = {}) {
   return { ok: response.ok, status: response.status, data };
 }
 
-const table = (head, rows) => [
-  h('tr', {}, head.map((c) => h('th', {}, c))),
-  ...rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))),
-];
-
-/* ---------- request path diagram ---------- */
-const NODES = {
-  client: [10, 70, 'client'], gateway: [150, 70, 'gateway'], 'api-1': [310, 25, 'api-1'], 'api-2': [310, 115, 'api-2'],
-  cache: [490, 25, 'cache'], database: [490, 115, 'database'], worker: [660, 70, 'worker'],
-};
-const EDGES = [['client', 'gateway'], ['gateway', 'api-1'], ['gateway', 'api-2'], ['api-1', 'cache'], ['api-1', 'database'],
-  ['api-2', 'cache'], ['api-2', 'database'], ['cache', 'worker'], ['worker', 'database']];
-const W = 110, H = 40;
-
-function drawDiagram() {
-  const mid = (n) => [NODES[n][0] + W / 2, NODES[n][1] + H / 2];
-  $('#diagram').replaceChildren(h('svg:svg', { viewBox: '0 0 780 180', role: 'img', 'aria-label': 'Client, gateway, two API instances, cache, database and worker' },
-    EDGES.map(([a, b]) => {
-      const [x1, y1] = mid(a), [x2, y2] = mid(b);
-      return h('svg:line', { class: 'edge', id: `e-${a}-${b}`, x1, y1, x2, y2 });
-    }),
-    Object.entries(NODES).map(([id, [x, y, label]]) => h('svg:g', { class: 'node', id: `n-${id}` },
-      h('svg:rect', { x, y, width: W, height: H, rx: 8 }),
-      h('svg:text', { x: x + W / 2, y: y + 24, 'text-anchor': 'middle' }, label))),
-  ));
-}
-
-let animation = 0;
-async function showTrace(instance, hops, title) {
-  const run = ++animation;
-  document.querySelectorAll('.on').forEach((el) => el.classList.remove('on'));
-  $('#hops').replaceChildren(h('li', {}, title));
-  const light = (...ids) => ids.forEach((id) => document.getElementById(id)?.classList.add('on'));
-  light('n-client');
-  await sleep(200);
-  light('e-client-gateway', 'n-gateway');
-  await sleep(200);
-  light(`e-gateway-${instance}`, `n-${instance}`);
-  for (const hop of hops) {
-    await sleep(350);
-    if (run !== animation) return;
-    const node = hop.node === 'queue' ? 'cache' : hop.node;
-    light(`e-${instance}-${node}`, `n-${node}`);
-    $('#hops').append(h('li', {}, `${instance} → ${node}: ${hop.action} = ${hop.result} (${hop.ms} ms)`));
-  }
-}
-
-/* ---------- health and faults ---------- */
+/* ---------- services, health and faults ---------- */
 let faults = { cache: { mode: 'up' }, database: { mode: 'up' } };
+let services = [];
+let states = {};
+let health = null;
+let picked = 'gateway';
+const seen = { 'api-1': 0, 'api-2': 0 };
+const WORDS = { up: '● up', slow: '▲ slow', down: '✖ down', unknown: '○ no health check' };
+
+function showTrace(instance, hops, title) {
+  $('#hops').replaceChildren(h('li', { class: 'head' }, title));
+  animateTrace(instance, hops, (hop) => $('#hops').append(h('li', {},
+    h('span', { class: 'chip' }, instance), ' → ', h('span', { class: 'chip' }, hop.node),
+    h('span', {}, ` ${hop.action} `), h('b', { class: hop.result === 'unavailable' ? 'error' : '' }, hop.result),
+    h('span', { class: 'muted' }, ` ${hop.ms} ms`))));
+}
+
+function pick(id) {
+  picked = id;
+  drawServices();
+}
+
+function drawServices() {
+  select(picked);
+  const focused = document.activeElement?.dataset?.service;
+  $('#services').replaceChildren(...services.map((s) => h('button', {
+    class: `service ${states[s.id] ?? 'unknown'}${s.id === picked ? ' picked' : ''}`,
+    'data-service': s.id, 'aria-pressed': String(s.id === picked), onclick: () => pick(s.id),
+  },
+    h('span', { class: 'name' }, s.id),
+    h('span', { class: 'status' }, WORDS[states[s.id] ?? 'unknown']),
+    h('span', { class: 'tech' }, s.tech),
+    h('span', { class: 'role' }, s.role))));
+  if (focused) $(`[data-service="${focused}"]`)?.focus();
+  const s = services.find((x) => x.id === picked);
+  if (s) $('#detail').replaceChildren(h('strong', {}, s.id), ` · ${s.tech}. ${s.role}. `, h('span', { class: 'muted' }, 'If it fails: '), s.onFailure);
+}
+
 async function refreshHealth() {
-  const [health, state] = await Promise.all([
-    api('/api/health').catch(() => ({ ok: false })),
+  const ask = () => api('/api/health').catch(() => ({ ok: false }));
+  // The gateway alternates between instances, so ask more than once to hear from both.
+  const [replies, state, page] = await Promise.all([
+    Promise.all([ask(), ask(), ask()]),
     api('/lab/faults').catch(() => ({ ok: false })),
+    fetch('/', { method: 'HEAD', cache: 'no-store' }).then((r) => r.ok, () => false),
   ]);
   if (state.ok) faults = state.data;
+  const now = Date.now();
+  for (const r of replies) if (r.ok) seen[r.data.instance] = now;
+  health = replies.find((r) => r.ok)?.data ?? null;
+  const dependency = (name) => faults[name].mode === 'down' || health?.[name] === 'down' ? 'down'
+    : faults[name].mode === 'slow' ? 'slow' : health ? 'up' : 'unknown';
+  states = {
+    gateway: health || page ? 'up' : 'down',
+    web: page ? 'up' : 'down',
+    'api-1': now - seen['api-1'] < 10_000 ? 'up' : 'down',
+    'api-2': now - seen['api-2'] < 10_000 ? 'up' : 'down',
+    cache: dependency('cache'),
+    database: dependency('database'),
+    worker: 'unknown',
+    control: state.ok ? 'up' : 'down',
+  };
+  setStates(states);
+  drawServices();
+
   const pill = (text, tone) => h('span', { class: `pill ${tone}` }, text);
-  if (!health.ok) return $('#health').replaceChildren(pill('system unreachable', 'bad'));
-  const d = health.data;
-  $('#health').replaceChildren(
-    pill(`served by ${d.instance}`, 'good'),
-    ...['cache', 'database'].map((k) => {
-      const mode = faults[k].mode;
-      const down = d[k] === 'down' || mode === 'down';
-      return pill(`${k} ${down ? 'down' : mode === 'slow' ? 'slow' : 'up'}`, down ? 'bad' : mode === 'slow' ? 'warn' : 'good');
-    }),
-    pill(`clicks dropped ${d.clicksDropped}`, d.clicksDropped ? 'warn' : 'good'),
-  );
-  for (const k of ['cache', 'database']) {
-    const node = $(`#n-${k}`);
-    node.classList.toggle('down', faults[k].mode === 'down');
-    node.classList.toggle('slow', faults[k].mode === 'slow');
-    node.querySelector('text').textContent = faults[k].mode === 'up' ? k : `${k} (${faults[k].mode})`;
-  }
+  const broken = Object.values(states).filter((s) => s === 'down' || s === 'slow').length;
+  $('#health').replaceChildren(!health ? pill('system unreachable', 'bad') : broken
+    ? pill(`${broken} ${broken === 1 ? 'service' : 'services'} degraded`, 'warn') : pill('all checked services up', 'good'),
+    health ? pill(`clicks dropped ${health.clicksDropped}`, health.clicksDropped ? 'warn' : '') : '');
   drawFaults();
 }
 
@@ -104,15 +91,15 @@ function drawFaults() {
   if (document.activeElement?.closest('#faults')) return;
   $('#faults').replaceChildren(...['cache', 'database'].map((target) => h('div', { class: 'fault' },
     h('strong', {}, target),
-    ['up', 'slow', 'down'].map((mode) => h('button', {
-      class: faults[target].mode === mode ? 'selected' : '',
+    h('div', { class: 'segmented' }, ['up', 'slow', 'down'].map((mode) => h('button', {
+      class: faults[target].mode === mode ? `selected ${mode}` : '',
       'aria-pressed': String(faults[target].mode === mode),
       onclick: async (event) => {
         event.target.blur();
         await api('/lab/faults', { method: 'POST', body: { target, mode, latencyMs: 400 } });
         refreshHealth();
       },
-    }, mode)))));
+    }, WORDS[mode]))))));
 }
 
 /* ---------- playground ---------- */
@@ -154,26 +141,33 @@ let scenarios = [];
 const results = new Map();
 let running = false;
 
+function scenarioCard(s) {
+  const r = results.get(s.id);
+  const tone = !r ? 'wait' : r.pass === undefined ? 'running' : r.pass ? 'pass' : 'fail';
+  const badge = !r ? '○ not run' : r.pass === undefined ? r.error ?? '… running' : r.pass ? '✔ PASS' : '✖ FAIL';
+  return h('div', { class: `scenario ${tone}` },
+    h('div', { class: 'bar' },
+      h('strong', {}, s.title),
+      h('span', { class: `badge ${tone}` }, badge),
+      h('button', { disabled: running, onclick: () => runScenarios([s]) }, 'Run')),
+    h('div', { class: 'muted' }, s.why),
+    r?.steps && h('details', { open: !r.pass }, h('summary', {}, `${r.steps.length} ${r.steps.length === 1 ? 'check' : 'checks'}, ${r.ms} ms`),
+      h('div', { class: 'scroll' }, h('table', {}, table(['Check', 'Request', 'Expected', 'Actual', ''], r.steps.map((step) => [
+        step.title, h('code', {}, step.request), step.expected, step.actual,
+        h('span', { class: `badge ${step.pass ? 'pass' : 'fail'}` }, step.pass ? '✔' : '✖'),
+      ]))))));
+}
+
 function drawScenarios() {
   const done = [...results.values()].filter((r) => r.pass !== undefined);
-  $('#score').textContent = done.length ? `${done.filter((r) => r.pass).length} of ${done.length} passed` : '';
+  const passed = done.filter((r) => r.pass).length;
+  $('#score').textContent = done.length ? `${passed} of ${done.length} run passed` : '';
+  $('#progress').setAttribute('max', String(scenarios.length || 1));
+  $('#progress').setAttribute('value', String(passed));
   $('#run-all').disabled = running;
-  $('#scenario-list').replaceChildren(...scenarios.map((s) => {
-    const r = results.get(s.id);
-    const badge = !r ? ['wait', 'not run'] : r.pass === undefined ? ['wait', r.error ?? 'running…'] : r.pass ? ['pass', '✔ PASS'] : ['fail', '✖ FAIL'];
-    return h('div', { class: 'scenario' },
-      h('div', { class: 'bar' },
-        h('strong', {}, s.title),
-        h('span', { class: 'pill' }, s.group),
-        h('span', { class: `badge ${badge[0]}` }, badge[1]),
-        h('button', { disabled: running, onclick: () => runScenarios([s]) }, 'Run')),
-      h('div', { class: 'muted' }, s.why),
-      r?.steps && h('details', { open: !r.pass }, h('summary', {}, `${r.steps.length} ${r.steps.length === 1 ? 'check' : 'checks'}, ${r.ms} ms`),
-        h('div', { class: 'scroll' }, h('table', {}, table(['Check', 'Request', 'Expected', 'Actual', ''], r.steps.map((step) => [
-          step.title, h('code', {}, step.request), step.expected, step.actual,
-          h('span', { class: `badge ${step.pass ? 'pass' : 'fail'}` }, step.pass ? '✔' : '✖'),
-        ]))))));
-  }));
+  $('#scenario-list').replaceChildren(...[...new Set(scenarios.map((s) => s.group))].map((group) => h('div', {},
+    h('h3', { class: 'group' }, group),
+    h('div', { class: 'cards' }, scenarios.filter((s) => s.group === group).map(scenarioCard)))));
 }
 
 async function runScenarios(list) {
@@ -192,41 +186,21 @@ async function runScenarios(list) {
 $('#run-all').addEventListener('click', () => runScenarios(scenarios));
 
 /* ---------- load test ---------- */
-function lineChart(target, series, keys) {
-  const width = 760, height = 180, left = 52, bottom = 22, top = 8;
-  const max = Math.max(1, ...series.flatMap((p) => keys.map(([k]) => p[k])));
-  const x = (i) => left + (i / Math.max(1, series.length - 1)) * (width - left - 12);
-  const y = (v) => top + (1 - v / max) * (height - top - bottom);
-  const tip = h('div', { class: 'tip' }, series.length ? 'Hover the chart for values.' : 'No data yet.');
-  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': keys.map(([, , name]) => name).join(' and ') },
-    [0, 0.5, 1].map((f) => [
-      h('svg:line', { class: 'grid', x1: left, x2: width - 12, y1: y(max * f), y2: y(max * f) }),
-      h('svg:text', { x: left - 8, y: y(max * f) + 4, 'text-anchor': 'end' }, String(Math.round(max * f * 10) / 10))]),
-    series.length ? h('svg:text', { x: left, y: height - 6 }, '1 s') : null,
-    series.length ? h('svg:text', { x: width - 12, y: height - 6, 'text-anchor': 'end' }, `${series.length} s`) : null,
-    keys.map(([key, cls]) => [
-      h('svg:polyline', { class: `line ${cls}`, points: series.map((p, i) => `${x(i)},${y(p[key])}`).join(' ') }),
-      series.length ? h('svg:circle', { class: cls, r: 4, cx: x(series.length - 1), cy: y(series.at(-1)[key]) }) : null]));
-  svg.addEventListener('mousemove', (event) => {
-    if (!series.length) return;
-    const box = svg.getBoundingClientRect();
-    const px = ((event.clientX - box.left) / box.width) * width;
-    const i = Math.max(0, Math.min(series.length - 1, Math.round(((px - left) / (width - left - 12)) * (series.length - 1))));
-    tip.textContent = `second ${series[i].t}: ${keys.map(([k, , name]) => `${name} ${series[i][k]}`).join(', ')}`;
-  });
-  $(target).replaceChildren(svg, tip);
-}
-
 function drawLoad(state) {
   const s = state.series;
   const total = s.reduce((n, p) => n + p.rps, 0);
+  const errors = s.reduce((n, p) => n + p.errors, 0);
   const last = s.at(-1);
-  const tile = (label, value) => h('div', { class: 'tile' }, h('span', { class: 'muted' }, label), h('b', {}, String(value)));
+  const tile = (label, value, history, tone = '') => h('div', { class: `tile ${tone}` },
+    h('span', { class: 'muted' }, label), h('b', {}, value.toLocaleString('en-US')), history ? sparkline(history) : null);
   $('#tiles').replaceChildren(
-    tile('requests', total), tile('latest req/s', last?.rps ?? 0), tile('latest p95 ms', last?.p95 ?? 0),
-    tile('cache hit %', last?.hitRatio ?? 0), tile('errors', s.reduce((n, p) => n + p.errors, 0)));
-  lineChart('#chart-rps', s, [['rps', 's1', 'req/s']]);
-  lineChart('#chart-latency', s, [['p50', 's1', 'p50'], ['p95', 's2', 'p95']]);
+    tile('requests', total, s.map((p) => p.rps)),
+    tile('latest req/s', last?.rps ?? 0, s.map((p) => p.rps)),
+    tile('latest p95 ms', last?.p95 ?? 0, s.map((p) => p.p95)),
+    tile('cache hit %', last?.hitRatio ?? 0, s.map((p) => p.hitRatio)),
+    tile(errors ? '✖ errors' : 'errors', errors, s.map((p) => p.errors), errors ? 'bad' : ''));
+  lineChart('#chart-rps', s, [['rps', 's1', 'req/s']], 'req/s');
+  lineChart('#chart-latency', s, [['p50', 's1', 'p50'], ['p95', 's2', 'p95']], 'ms');
   $('#load-table').replaceChildren(...table(['Second', 'Req/s', 'p50 ms', 'p95 ms', 'Errors', 'Cache hit %'],
     s.map((p) => [p.t, p.rps, p.p50, p.p95, p.errors, p.hitRatio].map(String))));
 }
@@ -240,6 +214,8 @@ async function pollLoad() {
     await sleep(700);
     state = (await api('/lab/load')).data;
     drawLoad(state);
+    setTraffic(state.running ? state.series.at(-1)?.rps ?? 100 : 0);
+    $('#traffic').hidden = !state.running;
     $('#load-form button').disabled = state.running;
   } while (state.running);
   polling = false;
@@ -262,15 +238,28 @@ $('#tabs').addEventListener('click', (event) => {
   $('.diagram-panel').hidden = !['play', 'load', 'design'].includes(tab);
 });
 
-drawDiagram();
+/** "client -> gateway GET /x" becomes a timeline step with its two ends as chips. */
+function flowStep(text) {
+  const hop = /^(\S+)\s*->\s*(\S+)\s+(.*)$/.exec(text);
+  if (hop) return h('li', {}, h('span', { class: 'chip' }, hop[1]), ' → ', h('span', { class: 'chip' }, hop[2]), h('span', {}, ` ${hop[3]}`));
+  const [, who, what] = /^(\S+)\s+(.*)$/.exec(text) ?? [null, '', text];
+  return h('li', {}, h('span', { class: 'chip' }, who), h('span', {}, ` ${what}`));
+}
+
+drawDiagram($('#diagram'), pick);
+drawTech($('#tech'));
 const { data: system } = await api('/lab/system');
 scenarios = system.scenarios;
+services = system.manifest.services;
+drawServices();
 drawScenarios();
-$('#flows').replaceChildren(...Object.entries(system.manifest.flows).flatMap(([name, lines]) => [h('h3', {}, name), h('pre', {}, lines.join('\n'))]));
-$('#decisions').replaceChildren(...table(['Decision', 'Why'], system.manifest.decisions));
-$('#catalog').replaceChildren(...table(['#', 'System', 'Proves', 'Status'], system.catalog.map((c) => [
-  c.id.slice(0, 2), c.name, c.proves, h('span', { class: `pill ${c.status === 'built' ? 'good' : ''}` }, c.status),
-])));
+$('#summary').textContent = system.manifest.summary;
+$('#flows').replaceChildren(...Object.entries(system.manifest.flows).map(([name, lines]) =>
+  h('div', {}, h('h3', { class: 'group' }, name), h('ol', { class: 'timeline' }, lines.map(flowStep)))));
+$('#decisions').replaceChildren(...system.manifest.decisions.map(([what, why]) => h('div', { class: 'card' }, h('strong', {}, what), h('p', { class: 'muted' }, why))));
+$('#catalog').replaceChildren(...system.catalog.map((c) => h('div', { class: `card ${c.status === 'built' ? 'built' : 'planned'}` },
+  h('span', { class: 'number' }, c.id.slice(0, 2)), h('strong', {}, c.name), h('p', { class: 'muted' }, c.proves),
+  h('span', { class: `pill ${c.status === 'built' ? 'good' : ''}` }, c.status))));
 refreshHealth();
 setInterval(refreshHealth, 3000);
 loadLinks();

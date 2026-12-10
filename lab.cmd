@@ -19,7 +19,7 @@ if /i "%CMD%"=="stop" goto stopsvc
 if /i "%CMD%"=="start" goto startsvc
 if /i "%CMD%"=="help" goto help
 rem Anything else is a terminal command, for example: lab arch, lab run all
-docker compose run --rm cli node platform/cli/main.ts %*
+docker compose run --rm cli /app/cli %*
 exit /b %errorlevel%
 
 :start
@@ -41,7 +41,7 @@ docker compose run --rm cli
 exit /b %errorlevel%
 :test
 call :bringup || exit /b 1
-docker compose run --rm cli node --test --test-concurrency=1 "systems/01-url-shortener/tests/*.test.ts"
+docker compose run --rm --build test
 exit /b %errorlevel%
 :logs
 docker compose logs --tail=100 -f %2

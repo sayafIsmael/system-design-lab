@@ -49,6 +49,8 @@ export interface SystemManifest {
   summary: string;
   /** ASCII architecture, one string per line. Node names in [brackets] are coloured by health. */
   architecture: string[];
+  /** Every running service: what it is, what it does and what happens without it. */
+  services: { id: string; tech: string; role: string; onFailure: string }[];
   flows: Record<string, string[]>;
   decisions: [string, string][];
 }

@@ -2,14 +2,25 @@
 
 The contract every system follows, so that a reviewer who has read one can read all ten.
 
+## Language and edge
+
+- Every backend is written in **Go**, for all current and future systems: services, workers, the
+  control service, tools and tests ([ADR 0005](../systems/01-url-shortener/docs/adr/0005-go-backend.md)).
+  The web front end is plain JavaScript.
+- Every system's edge and load balancer is **Traefik**
+  ([ADR 0006](../systems/01-url-shortener/docs/adr/0006-traefik-edge.md)). nginx is used only where
+  Traefik cannot do the job or does it clearly worse, such as serving static files.
+- Using something else needs the owner's explicit decision, recorded in an ADR.
+- A custom Traefik `serversTransport` must set `maxIdleConnsPerHost`, or it reconnects constantly.
+
 ## Layout
 
 ```text
 systems/NN-name/
 ├── README.md          the story: problem, design, results, limits
 ├── compose.yaml       everything this system needs, started with one command
-├── system.ts          name, ASCII architecture, flows, decisions (drives CLI and web)
-├── scenarios.ts       executable checks (drives CLI, web and tests)
+├── system.go          name, ASCII architecture, flows, decisions (drives CLI and web)
+├── scenarios.go       executable checks (drives CLI, web and tests)
 ├── services/          source code
 ├── db/                schema
 ├── gateway/           edge configuration
@@ -30,10 +41,10 @@ systems/NN-name/
 | 4. Decide | docs/adr/ | Each real choice has options and a cost |
 | 5. Walking skeleton | compose.yaml, one endpoint | `lab up` is green |
 | 6. Features | services/ | Unit tests pass |
-| 7. Scenarios | scenarios.ts | All four groups are covered and pass |
+| 7. Scenarios | scenarios.go | All four groups are covered and pass |
 | 8. Front end | web/ | A stranger can try the system without reading code |
 | 9. Measure | README results | Numbers recorded with machine specs |
-| 10. Publish | catalog.json status `built` | `npm run check` and CI pass |
+| 10. Publish | catalog.json status `built` | The structure check and CI pass |
 
 ## Scenario groups
 
@@ -42,9 +53,10 @@ A failure scenario injects the fault, checks behaviour during it, removes it and
 
 ## Adding a system
 
-1. `npm run new -- 02-rate-limiter`
+1. `docker run --rm -v "${PWD}:/src" -w /src golang:1.27-alpine go run ./platform/tools/newsystem 02-rate-limiter`
 2. Write steps 1 to 4 before any code.
-3. Copy `compose.yaml`, `system.ts` and `scenarios.ts` from system 01 and adapt them.
+3. Copy `compose.yaml`, `system.go`, `scenarios.go` and `gateway/` from system 01 and adapt them.
+   Register the system in `platform/control/server.go`.
 4. Point `compose.yaml` at the root and the launchers at the new system when it becomes the default.
 
 Today the launchers and the CI smoke test run system 01. Making them take a system number is part of building system 02.

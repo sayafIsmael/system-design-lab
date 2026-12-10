@@ -30,6 +30,20 @@ The first start downloads base images, so it needs an internet connection and a 
 | 1 | [URL shortener](systems/01-url-shortener/) | Read-heavy scale | MVP |
 | 2 to 10 | See the [roadmap](docs/ROADMAP.md) | | planned |
 
+## What each system documents
+
+```mermaid
+flowchart LR
+  S((One system)) --> R[Who does what]
+  S --> F[How requests flow]
+  S --> I[How it is set up]
+  S --> U[What it uses]
+  S --> X[How it fails]
+  S --> T[Why this technology]
+```
+
+Start with the [URL shortener documentation](systems/01-url-shortener/docs/architecture.md). The same topics are shown live in the web page and the terminal.
+
 ## Layout
 
 ```text
@@ -42,5 +56,10 @@ How systems are built: [docs/SYSTEM_GUIDE.md](docs/SYSTEM_GUIDE.md).
 
 ## Developing without Docker
 
-Node 22.18 or newer: `npm ci`, then `npm run typecheck`, `npm run check` and `npm run test:unit`.
-On Windows, `npm run` scripts can break when the folder path contains `&`. If they do, use `lab test`, or clone to a path without it.
+Go 1.27 or newer, from the repository root:
+
+```sh
+go vet ./...
+go test ./...                              # unit tests; scenarios are skipped without a running stack
+go run ./platform/tools/checkstructure
+```

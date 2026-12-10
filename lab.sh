@@ -20,10 +20,10 @@ case "${1:-}" in
   down)  docker compose down ;;
   reset) docker compose down --volumes ;;
   cli)   docker compose run --rm cli ;;
-  test)  up; docker compose run --rm cli node --test --test-concurrency=1 "systems/01-url-shortener/tests/*.test.ts" ;;
+  test)  up; docker compose run --rm --build test ;;
   logs)  shift; docker compose logs --tail=100 -f "$@" ;;
   stop)  shift; docker compose stop "$@" ;;
   start) shift; docker compose start "$@" ;;
   help)  echo "up | down | reset | cli | test | logs [service] | stop <service> | start <service> | <terminal command>" ;;
-  *)     docker compose run --rm cli node platform/cli/main.ts "$@" ;;
+  *)     docker compose run --rm cli /app/cli "$@" ;;
 esac

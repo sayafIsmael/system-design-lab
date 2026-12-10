@@ -17,13 +17,13 @@ x-env: &env
 
 x-api: &api
   <<: *app
-  command: ["node", "systems/01-url-shortener/services/api.ts"]
+  command: ["/app/api"]
   depends_on:
     control: { condition: service_healthy }
     postgres: { condition: service_healthy }
     valkey: { condition: service_healthy }
   healthcheck:
-    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
     interval: 3s
     timeout: 3s
     retries: 20
@@ -54,12 +54,12 @@ services:
 
   control:
     <<: *app
-    command: ["node", "platform/control/server.ts"]
+    command: ["/app/control"]
     environment:
       SYSTEM: 01-url-shortener
       BASE_URL: http://gateway
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8474/lab/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8474/lab/health"]
       interval: 3s
       retries: 20
 
@@ -73,7 +73,7 @@ services:
 
   worker:
     <<: *app
-    command: ["node", "systems/01-url-shortener/services/worker.ts"]
+    command: ["/app/worker"]
     environment: { <<: *env, INSTANCE: worker-1 }
     depends_on:
       api-1: { condition: service_healthy }
@@ -89,17 +89,45 @@ services:
     depends_on:
       api-1: { condition: service_healthy }
       api-2: { condition: service_healthy }
+      web: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/health"]
+      test: ["CMD", "traefik", "healthcheck", "--configFile=/etc/traefik/traefik.yml"]
       interval: 3s
       retries: 20
     restart: unless-stopped
+
+  # Static files for the web page, reached only through the gateway.
+  web:
+    image: sdlab/url-shortener-web:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: web
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Unit tests and scenarios, run with the Go toolchain: `lab test`.
+  test:
+    image: sdlab/url-shortener-test:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: build
+    profiles: ["tools"]
+    user: nobody
+    command: ["go", "test", "-count=1", "-v", "./..."]
+    environment:
+      CONTROL_URL: http://control:8474
+      GOCACHE: /tmp/gocache
 
   cli:
     <<: *app
     profiles: ["tools"]
     restart: "no"
-    command: ["node", "platform/cli/main.ts"]
+    command: ["/app/cli"]
     environment:
       BASE_URL: http://gateway
       CONTROL_URL: http://control:8474
