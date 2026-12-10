@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info: { title: URL shortener, version: 0.1.0 }
+servers: [{ url: "http://localhost:8080" }]
+paths:
+  /api/links:
+    post:
+      summary: Create a short link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri, maxLength: 2048 }
+                alias: { type: string, pattern: "^[A-Za-z0-9_-]{3,32}$" }
+                ttlSeconds: { type: integer, minimum: 1, maximum: 31536000 }
+      responses:
+        "201": { description: Created }
+        "400": { description: Invalid input }
+        "409": { description: Alias already taken }
+        "413": { description: Body too large }
+        "429": { description: Rate limit exceeded }
+        "503": { description: Database unavailable }
+    get:
+      summary: Ten most recent links with click counts
+      responses:
+        "200": { description: OK }
+        "503": { description: Database unavailable }
+  /{code}:
+    get:
+      summary: Redirect
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        "302": { description: Redirect, with an x-cache header }
+        "404": { description: Unknown code }
+        "410": { description: Expired }
+        "503": { description: Not cached and database unavailable }
+  /api/resolve/{code}:
+    get:
+      summary: Same read path, returning each hop and recording no click
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: Found }
+        "404": { description: Unknown code }
+        "410": { description: Expired }
+        "503": { description: Not cached and database unavailable }
+  /api/links/{code}/stats:
+    get:
+      summary: Click count
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: OK }
+        "503": { description: Database unavailable }
+  /api/health:
+    get:
+      summary: Instance and dependency health
+      responses:
+        "200": { description: "OK, status is ok or degraded" }

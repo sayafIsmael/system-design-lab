@@ -1,0 +1,51 @@
+import type { SystemManifest } from '../../platform/lib/types.ts';
+
+export const manifest: SystemManifest = {
+  id: '01-url-shortener',
+  name: 'URL Shortener',
+  summary: 'Read-heavy redirects: cache-aside, stateless instances, asynchronous analytics.',
+  architecture: [
+    '                    [client]  browser, CLI, load test',
+    '                        |',
+    '                   [gateway]  nginx: routing, load balancing',
+    '                    /      \\',
+    '              [api-1]      [api-2]   stateless',
+    '                    \\      /',
+    '          +----------+----+-----------+',
+    '          |                           |',
+    '      [cache] Valkey             [database] PostgreSQL',
+    '   links, rate limit,            links, clicks',
+    '      click stream                    ^',
+    '          |                           |',
+    '          +---------> [worker] -------+',
+  ],
+  flows: {
+    redirect: [
+      'client   -> gateway    GET /abc1234',
+      'gateway  -> api        picks api-1 or api-2',
+      'api      -> cache      GET link:abc1234',
+      'cache    -> api        hit: answer now',
+      'api      -> database   on a miss only: SELECT',
+      'api      -> cache      SET with expiry',
+      'api      -> cache      XADD click (not awaited)',
+      'api      -> client     302 Location: the long URL',
+      'worker   -> database   later: batch insert clicks',
+    ],
+    create: [
+      'client   -> gateway    POST /api/links',
+      'api      -> cache      take a token (rate limit)',
+      'api      -> database   next sequence number',
+      'api                    encode as 7 base62 characters',
+      'api      -> database   INSERT, unique on code',
+      'api      -> cache      DEL stale "not found" entry',
+      'api      -> client     201 with the short URL',
+    ],
+  },
+  decisions: [
+    ['302, not 301', 'Browsers cache a 301, which would hide clicks and expiry.'],
+    ['Sequence + base62', 'No collisions to retry, and codes do not look sequential.'],
+    ['Cache-aside', 'The system still works when the cache is down.'],
+    ['Stream for clicks', 'Redirects never wait for analytics.'],
+    ['Limiter fails open', 'Availability of writes matters more than the limit.'],
+  ],
+};

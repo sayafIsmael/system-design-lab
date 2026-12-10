@@ -1,0 +1,25 @@
+@base = http://localhost:8080
+
+### Create
+POST {{base}}/api/links
+content-type: application/json
+
+{ "url": "https://example.com/a/long/path" }
+
+### Create with alias and expiry
+POST {{base}}/api/links
+content-type: application/json
+
+{ "url": "https://example.com", "alias": "my-link", "ttlSeconds": 600 }
+
+### Follow it (expect 302)
+GET {{base}}/my-link
+
+### Inspect the read path
+GET {{base}}/api/resolve/my-link
+
+### Click count
+GET {{base}}/api/links/my-link/stats
+
+### Health
+GET {{base}}/api/health

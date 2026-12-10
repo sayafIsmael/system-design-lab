@@ -1,0 +1,110 @@
+# System 01. Started by `lab up`, or directly: docker compose up --build
+name: sdlab-url-shortener
+
+x-app: &app
+  image: sdlab/url-shortener-app:dev
+  build:
+    context: ../..
+    dockerfile: platform/docker/Dockerfile
+    target: app
+  restart: unless-stopped
+
+# Services reach Valkey and PostgreSQL through `control`, so faults can be injected.
+x-env: &env
+  DATABASE_URL: postgres://lab:${POSTGRES_PASSWORD:-lab-local-only}@control:5440/lab
+  VALKEY_URL: redis://control:6390
+  PUBLIC_URL: http://localhost:${LAB_PORT:-8080}
+
+x-api: &api
+  <<: *app
+  command: ["node", "systems/01-url-shortener/services/api.ts"]
+  depends_on:
+    control: { condition: service_healthy }
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_DB: lab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lab-local-only}
+    volumes: ["pgdata:/var/lib/postgresql"]
+    healthcheck:
+      # -h forces TCP, which is closed while the image is still initialising.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lab", "-d", "lab"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  control:
+    <<: *app
+    command: ["node", "platform/control/server.ts"]
+    environment:
+      SYSTEM: 01-url-shortener
+      BASE_URL: http://gateway
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8474/lab/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 20
+
+  api-1:
+    <<: *api
+    environment: { <<: *env, INSTANCE: api-1 }
+
+  api-2:
+    <<: *api
+    environment: { <<: *env, INSTANCE: api-2 }
+
+  worker:
+    <<: *app
+    command: ["node", "systems/01-url-shortener/services/worker.ts"]
+    environment: { <<: *env, INSTANCE: worker-1 }
+    depends_on:
+      api-1: { condition: service_healthy }
+
+  gateway:
+    image: sdlab/url-shortener-gateway:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: gateway
+    # Bound to this machine only: the lab controls are not meant for the network.
+    ports: ["127.0.0.1:${LAB_PORT:-8080}:80"]
+    depends_on:
+      api-1: { condition: service_healthy }
+      api-2: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/health"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  cli:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["node", "platform/cli/main.ts"]
+    environment:
+      BASE_URL: http://gateway
+      CONTROL_URL: http://control:8474
+      PUBLIC_URL: http://localhost:${LAB_PORT:-8080}
+      FORCE_COLOR: "1"
+
+volumes:
+  pgdata:

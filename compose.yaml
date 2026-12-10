@@ -1,0 +1,3 @@
+# Default system, so that a plain `docker compose up --build` works from the root.
+include:
+  - systems/01-url-shortener/compose.yaml

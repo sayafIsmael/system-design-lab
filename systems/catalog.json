@@ -1,0 +1,12 @@
+[
+  { "id": "01-url-shortener", "name": "URL shortener", "proves": "Read-heavy scale", "status": "built" },
+  { "id": "02-rate-limiter", "name": "Rate limiter and API gateway", "proves": "Protecting services", "status": "planned" },
+  { "id": "03-notification-service", "name": "Notification service", "proves": "Reliable delivery", "status": "planned" },
+  { "id": "04-chat", "name": "Chat (WhatsApp)", "proves": "Real-time at scale", "status": "planned" },
+  { "id": "05-news-feed", "name": "News feed", "proves": "Fan-out", "status": "planned" },
+  { "id": "06-video-platform", "name": "Video platform (YouTube)", "proves": "Media pipelines", "status": "planned" },
+  { "id": "07-file-sync", "name": "File sync (Dropbox)", "proves": "Efficient synchronisation", "status": "planned" },
+  { "id": "08-ride-hailing", "name": "Ride hailing (Uber)", "proves": "Geospatial matching", "status": "planned" },
+  { "id": "09-ticket-booking", "name": "Ticket booking", "proves": "Contention", "status": "planned" },
+  { "id": "10-payments", "name": "Payments and wallet", "proves": "Correctness", "status": "planned" }
+]

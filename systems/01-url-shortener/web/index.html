@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Design Lab · URL Shortener</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="prompt">$</span> system-design-lab <span class="muted">/ 01 url-shortener</span></div>
+    <div id="health" class="pills" aria-live="polite"></div>
+  </header>
+  <nav id="tabs">
+    <button data-tab="play" class="active">Playground</button>
+    <button data-tab="scenarios">Scenarios</button>
+    <button data-tab="load">Load &amp; chaos</button>
+    <button data-tab="design">Design</button>
+    <button data-tab="catalog">Ten systems</button>
+  </nav>
+  <main>
+    <section class="panel diagram-panel">
+      <h2>Request path</h2>
+      <div id="diagram"></div>
+      <ol id="hops" class="hops"><li class="muted">Shorten or trace a link to watch it travel.</li></ol>
+    </section>
+
+    <section data-view="play">
+      <div class="panel">
+        <h2>Shorten a link</h2>
+        <form id="create">
+          <label>Long URL <input name="url" type="url" required value="https://example.com/a/very/long/path"></label>
+          <div class="row">
+            <label>Alias (optional) <input name="alias" placeholder="my-link"></label>
+            <label>Expires in seconds (optional) <input name="ttl" type="number" min="1"></label>
+          </div>
+          <button class="primary">Shorten</button>
+        </form>
+        <div id="result" aria-live="polite"></div>
+      </div>
+      <div class="panel">
+        <h2>Recent links</h2>
+        <div class="scroll"><table id="links"></table></div>
+      </div>
+    </section>
+
+    <section data-view="scenarios" hidden>
+      <div class="panel">
+        <div class="bar"><h2>Scenarios</h2><span id="score" class="muted"></span><button id="run-all" class="primary">Run all</button></div>
+        <p class="muted">Each one sends real requests, injects real failures and compares the answer with what was expected.</p>
+        <div id="scenario-list"></div>
+      </div>
+    </section>
+
+    <section data-view="load" hidden>
+      <div class="panel">
+        <h2>Inject a failure</h2>
+        <p class="muted">Set a fault, then go to the Playground and trace a link.</p>
+        <div id="faults"></div>
+      </div>
+      <div class="panel">
+        <h2>Load test</h2>
+        <form id="load-form" class="row">
+          <label>Seconds <input name="seconds" type="number" min="1" max="60" value="15"></label>
+          <label>Concurrent users <input name="concurrency" type="number" min="1" max="100" value="20"></label>
+          <button class="primary">Start</button>
+        </form>
+        <div id="tiles" class="tiles"></div>
+        <h3>Throughput (requests per second)</h3>
+        <div id="chart-rps" class="chart"></div>
+        <h3>Latency (milliseconds)</h3>
+        <div class="legend"><span><i class="s1"></i>p50</span><span><i class="s2"></i>p95</span></div>
+        <div id="chart-latency" class="chart"></div>
+        <details><summary>Data table</summary><div class="scroll"><table id="load-table"></table></div></details>
+      </div>
+    </section>
+
+    <section data-view="design" hidden>
+      <div class="panel"><h2>Request flows</h2><div id="flows"></div></div>
+      <div class="panel"><h2>Decisions</h2><div class="scroll"><table id="decisions"></table></div></div>
+    </section>
+
+    <section data-view="catalog" hidden>
+      <div class="panel"><h2>Roadmap</h2><div class="scroll"><table id="catalog"></table></div></div>
+    </section>
+  </main>
+</body>
+</html>
