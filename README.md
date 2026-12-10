@@ -1,6 +1,7 @@
 # System Design Lab: Build It, Break It, Prove It
 
-Ten system designs that you can run, break and inspect. Each one starts with one command and proves its claims with live scenarios.
+Ten system designs that you can run, break and inspect. Each one starts with one command and proves its claims with live scenarios. Each Project lives on it's own folder. Easy to navigate, Easy to understand.
+
 
 ## Quick start
 
