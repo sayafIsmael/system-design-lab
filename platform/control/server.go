@@ -13,6 +13,7 @@ import (
 
 	"sdlab/platform/lib"
 	urlshortener "sdlab/systems/01-url-shortener"
+	ratelimiter "sdlab/systems/02-rate-limiter"
 )
 
 type system struct {
@@ -23,6 +24,7 @@ type system struct {
 // Every built system is registered here.
 var systems = map[string]system{
 	"01-url-shortener": {urlshortener.Manifest, urlshortener.Scenarios},
+	"02-rate-limiter":  {ratelimiter.Manifest, ratelimiter.Scenarios},
 }
 
 var runPath = regexp.MustCompile(`^/lab/scenarios/([\w-]+)/run$`)

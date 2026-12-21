@@ -1,0 +1,63 @@
+openapi: 3.1.0
+info: { title: Rate limiter and API gateway, version: 0.1.0 }
+servers: [{ url: "http://localhost:8080" }]
+paths:
+  /api/check:
+    post:
+      summary: Evaluate a rate limit decision for a key and route
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string, minLength: 1, maxLength: 128 }
+                route: { type: string, maxLength: 256 }
+                tokens: { type: integer, minimum: 1, maximum: 100, default: 1 }
+      responses:
+        "200": { description: Allowed, with X-RateLimit-Limit, X-RateLimit-Remaining, and X-RateLimit-Reset headers }
+        "400": { description: Invalid input }
+        "429": { description: Rate limit exceeded, with Retry-After header }
+        "503": { description: Counter store unavailable and rule is fail-closed }
+  /api/rules:
+    get:
+      summary: List configured rate-limit rules
+      responses:
+        "200": { description: OK }
+        "503": { description: Database unavailable }
+    post:
+      summary: Create or update a rate-limit rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, keyType, routePattern, capacity, refillPerSec]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                keyType: { type: string, enum: [ip, api_key, route] }
+                routePattern: { type: string, minLength: 1, maxLength: 256 }
+                capacity: { type: integer, minimum: 1, maximum: 1000000 }
+                refillPerSec: { type: integer, minimum: 1, maximum: 1000000 }
+                failMode: { type: string, enum: [open, closed], default: open }
+      responses:
+        "201": { description: Created }
+        "400": { description: Invalid input }
+        "409": { description: Rule name already exists }
+        "503": { description: Database unavailable }
+  /api/rules/{id}:
+    delete:
+      summary: Delete a rate-limit rule
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Deleted }
+        "404": { description: Rule not found }
+        "503": { description: Database unavailable }
+  /api/health:
+    get:
+      summary: Instance and dependency health
+      responses:
+        "200": { description: "OK, status is ok or degraded" }

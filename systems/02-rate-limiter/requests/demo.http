@@ -1,0 +1,19 @@
+@base = http://localhost:8080
+
+### Check rate limit
+POST {{base}}/api/check
+content-type: application/json
+
+{ "key": "user-123", "route": "/orders", "tokens": 1 }
+
+### Create a rate-limit rule
+POST {{base}}/api/rules
+content-type: application/json
+
+{ "name": "orders-default", "keyType": "api_key", "routePattern": "/orders", "capacity": 10, "refillPerSec": 5, "failMode": "open" }
+
+### List rules
+GET {{base}}/api/rules
+
+### Health
+GET {{base}}/api/health
