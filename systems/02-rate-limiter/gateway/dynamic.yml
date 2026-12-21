@@ -1,0 +1,59 @@
+# Edge routes: balances the two API instances, exposes the lab controls, passes
+# page requests to the static file server.
+# Traefik overwrites X-Real-Ip from untrusted clients, so the rate limiter cannot be fooled.
+http:
+  routers:
+    page:
+      rule: "Path(`/`) || PathPrefix(`/assets/`) || Path(`/favicon.ico`)"
+      priority: 100
+      service: web
+    api:
+      rule: "PathPrefix(`/api/`)"
+      priority: 90
+      service: api
+      middlewares: [limit-body, retry]
+    lab:
+      rule: "PathPrefix(`/lab/`)"
+      priority: 90
+      service: control
+      middlewares: [limit-body]
+
+  middlewares:
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: no-referrer
+        contentSecurityPolicy: "default-src 'self'; frame-ancestors 'none'"
+    limit-body:
+      buffering:
+        maxRequestBodyBytes: 16384
+    retry:
+      retry:
+        attempts: 2
+
+  services:
+    api:
+      loadBalancer:
+        serversTransport: quick
+        healthCheck:
+          path: /api/health
+          interval: 2s
+          timeout: 1s
+        servers:
+          - url: "http://api-1:3000"
+          - url: "http://api-2:3000"
+    web:
+      loadBalancer:
+        servers:
+          - url: "http://web:80"
+    control:
+      loadBalancer:
+        servers:
+          - url: "http://control:8474"
+
+  serversTransports:
+    quick:
+      # Without this a custom transport keeps almost no connections open and reconnects constantly.
+      maxIdleConnsPerHost: 200
+      forwardingTimeouts:
+        dialTimeout: 1s
