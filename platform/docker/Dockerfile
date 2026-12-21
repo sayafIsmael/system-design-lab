@@ -1,16 +1,18 @@
-# Images for system 01. Build context: repo root.
+# Images for one system, chosen with the SYSTEM build argument. Build context: repo root.
 # build: compiles and runs the tests · app: every Go service · gateway: Traefik · web: static files
 ARG SYSTEM=01-url-shortener
 
 FROM golang:1.27-alpine AS build
+ARG SYSTEM
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY platform ./platform
 COPY systems ./systems
+# Every main package under the system's services/ becomes one program, named after its folder.
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ \
     ./platform/cli ./platform/control \
-    ./systems/01-url-shortener/services/api ./systems/01-url-shortener/services/worker
+    $(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./systems/${SYSTEM}/services/...)
 
 FROM alpine:3 AS app
 WORKDIR /app

@@ -24,12 +24,15 @@ lab> help
 
 The first start downloads base images, so it needs an internet connection and a few GB of free disk.
 
+Each system has its own stack. System 01 runs by default. To run another, set `LAB_SYSTEM` to its number first (`set LAB_SYSTEM=02` on Windows, `LAB_SYSTEM=02 sh lab.sh` elsewhere). Only one system runs at a time, so `lab down` the current one first. The terminal commands that belong to one system (`shorten`, `check`, `burst` and so on) are listed by `help`.
+
 ## Systems
 
 | # | System | Proves | Status |
 | --- | --- | --- | --- |
 | 1 | [URL shortener](systems/01-url-shortener/) | Read-heavy scale | MVP |
-| 2 to 10 | See the [roadmap](docs/ROADMAP.md) | | planned |
+| 2 | [Rate limiter and API gateway](systems/02-rate-limiter/) | Protecting services | MVP |
+| 3 to 10 | See the [roadmap](docs/ROADMAP.md) | | planned |
 
 ## What each system documents
 

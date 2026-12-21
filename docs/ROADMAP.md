@@ -3,8 +3,8 @@
 | # | System | Status |
 | --- | --- | --- |
 | 1 | URL shortener | MVP built |
-| 2 | Rate limiter and API gateway | next |
-| 3 | Notification service | planned |
+| 2 | Rate limiter and API gateway | MVP built |
+| 3 | Notification service | next |
 | 4 | Chat | planned |
 | 5 | News feed | planned |
 | 6 | Video platform | planned |
@@ -21,3 +21,10 @@
 - [ ] Prometheus and Grafana as an optional profile
 - [ ] Manim animation of cache-aside and base62 encoding
 - [ ] Choose a licence before publishing
+
+## Still open for system 02
+
+- [ ] Local in-memory fallback limiter for fail-open routes while Valkey is away (ADR 0003, option 3)
+- [ ] A fault for the upstream service, so that 502 and 504 get a scenario
+- [ ] Measure on a second machine, with the load generator outside the Docker VM
+- [ ] Prometheus and Grafana as an optional profile (shared with system 01)

@@ -1,15 +1,18 @@
-# 0002. Atomic counters with Valkey Lua scripts
+# 0002. Atomic counters with a Valkey Lua script
 
 ## Context
-Multiple stateless `api` instances share rate-limit state in Valkey. A naive read-modify-write or `INCR` + `EXPIRE` pair has a race condition under concurrent requests.
+Several stateless `api` instances share rate limit state in Valkey. A read, change, write sequence from two instances at once loses updates, and instances disagree about the time.
 
 ## Options
-1. In-memory counters per instance: no network hop, but effective limit multiplies by instance count.
-2. Valkey `INCR` + `EXPIRE`: simple, but can leak keys without TTL if a crash occurs between commands, and does not fit token bucket math.
-3. Valkey Lua script (`EVALSHA`): executes atomically on the Valkey server in a single round trip, using Valkey's `TIME` so instance clock skew cannot corrupt refills.
+1. Counters in each instance's memory: no network hop, but the effective limit is multiplied by the number of instances, and a restart forgets everything.
+2. `INCR` and `EXPIRE`: simple, but a crash between the two commands leaves a key without a lifetime, and it does not fit token bucket arithmetic.
+3. `WATCH` and `MULTI`: retries under contention, and several round trips per check.
+4. A Lua script run with `EVALSHA`: executes atomically on the Valkey server, in one round trip.
 
 ## Decision
-Execute token-bucket refill and consumption inside a single Valkey Lua script.
+Refill and take run inside one Lua script (`services/limiter/bucket.go`). The script reads the time with Valkey's own `TIME` command, so the clocks of the API instances never matter, and it is passed only the capacity, the refill rate and the number of tokens. The bucket key is `rl:{rule id}:{identity}` (or `rl:{rule id}:-` for a `route` rule), so two rules never share a bucket and a client cannot reach another rule's bucket through its own key.
+
+The script sets the key's lifetime to the time the bucket needs to fill from empty, plus one second. A key that has expired is the same as a full bucket, so nothing is lost and idle keys disappear by themselves.
 
 ## Cost of this decision
-Valkey becomes a shared dependency on the hot path; we mitigate unavailability with a configurable fail mode (ADR 0003).
+Valkey is on the hot path of every check, and one Valkey node executes the scripts one at a time. The measured ceiling is about 50,000 per second for one node on the lab machine ([capacity](../capacity.md)). Unavailability is handled by the fail mode of each rule (ADR 0003). The script must stay short: a long script blocks every other client.

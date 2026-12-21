@@ -1,4 +1,4 @@
-// Runs every scenario against a running stack.
+// Runs every scenario against a running stack: `LAB_SYSTEM=02 lab test`.
 package tests
 
 import (
@@ -15,7 +15,12 @@ import (
 func TestScenarios(t *testing.T) {
 	control := os.Getenv("CONTROL_URL")
 	if control == "" {
-		t.Skip("CONTROL_URL is not set: start the stack and run tests inside Docker")
+		t.Skip("CONTROL_URL is not set: start the stack and use `lab test`")
+	}
+	probe, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if running := lib.ActiveSystem(probe, control); running != ratelimiter.Manifest.ID {
+		t.Skipf("the running stack is %q, not %q", running, ratelimiter.Manifest.ID)
 	}
 	for _, scenario := range ratelimiter.Scenarios {
 		t.Run(scenario.ID, func(t *testing.T) {

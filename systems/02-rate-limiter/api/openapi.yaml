@@ -1,63 +1,207 @@
 openapi: 3.1.0
-info: { title: Rate limiter and API gateway, version: 0.1.0 }
+info:
+  title: Rate limiter and API gateway
+  version: 1.0.0
+  description: |
+    Decides whether a key may use a route (token bucket), manages the rules, and guards a service.
+    Every error body is `{ "error": "message" }`. Bodies are JSON objects of at most 16 KiB.
 servers: [{ url: "http://localhost:8080" }]
+
+# Reused by every response that carries rate limit headers.
+x-limit-headers: &limit-headers
+  X-RateLimit-Rule: { $ref: "#/components/headers/RateLimitRule" }
+  X-RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+  X-RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+  X-RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
+  Retry-After: { $ref: "#/components/headers/RetryAfter" }
+  X-RateLimit-Bypass: { $ref: "#/components/headers/RateLimitBypass" }
+  X-Served-By: { $ref: "#/components/headers/ServedBy" }
+
 paths:
   /api/check:
     post:
-      summary: Evaluate a rate limit decision for a key and route
+      summary: Decide whether a key may use a route now
+      description: |
+        Takes `tokens` tokens from the bucket of the rule that matches `route`. The most specific
+        rule wins. If the counter store does not answer within 150 ms the rule's fail mode decides.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [key]
-              properties:
-                key: { type: string, minLength: 1, maxLength: 128 }
-                route: { type: string, maxLength: 256 }
-                tokens: { type: integer, minimum: 1, maximum: 100, default: 1 }
+            schema: { $ref: "#/components/schemas/CheckRequest" }
       responses:
-        "200": { description: Allowed, with X-RateLimit-Limit, X-RateLimit-Remaining, and X-RateLimit-Reset headers }
-        "400": { description: Invalid input }
-        "429": { description: Rate limit exceeded, with Retry-After header }
-        "503": { description: Counter store unavailable and rule is fail-closed }
+        "200":
+          description: Allowed, or let through because the counters are unavailable and the rule fails open (`bypass`)
+          headers: *limit-headers
+          content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "405": { $ref: "#/components/responses/WrongMethod" }
+        "429":
+          description: Rate limit exceeded
+          headers: *limit-headers
+          content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } }
+        "503": { description: The counter store is unavailable and the rule fails closed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /gw/{path}:
+    parameters:
+      - { name: path, in: path, required: true, description: "The route. Everything after /gw is matched against the rules and forwarded.", schema: { type: string, maxLength: 255 } }
+      - { name: X-Api-Key, in: header, required: false, description: "Required when the matching rule limits per api_key.", schema: { type: string, minLength: 1, maxLength: 128 } }
+    get: &guard
+      summary: Limit a request, then forward it to the protected service
+      description: |
+        Any method is accepted and forwarded with its query string and body. A refused request is
+        answered here and never reaches the service. The service's answer is returned unchanged, with the
+        rate limit headers added. The identity is the client address for `ip` rules (set by the gateway,
+        never by the client) and `X-Api-Key` for `api_key` rules.
+      responses:
+        "200": { description: The service's answer, headers: *limit-headers }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "429":
+          description: Rate limit exceeded. The service was not called.
+          headers: *limit-headers
+          content: { application/json: { schema: { type: object, properties: { error: { type: string }, retryAfterSeconds: { type: integer } } } } }
+        "502": { description: The protected service is unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: The counter store is unavailable and the rule fails closed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "504": { description: The protected service did not answer within 2 seconds, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    post: *guard
+    put: *guard
+    patch: *guard
+    delete: *guard
+
   /api/rules:
     get:
-      summary: List configured rate-limit rules
+      summary: List the rules, from the database
       responses:
-        "200": { description: OK }
-        "503": { description: Database unavailable }
+        "200":
+          description: Every rule, by name
+          content: { application/json: { schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/Rule" } } } } } }
+        "503": { $ref: "#/components/responses/DatabaseDown" }
     post:
-      summary: Create or update a rate-limit rule
+      summary: Create a rule, or update the rule with the same name
+      description: |
+        Repeating the same request leaves one rule. An update keeps the rule's id. The API instance that
+        receives the request uses the change at once; the others within about a second. `version` is the
+        fingerprint that `/api/health` reports as `rules.version` once an instance uses the change.
       requestBody:
         required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name, keyType, routePattern, capacity, refillPerSec]
-              properties:
-                name: { type: string, minLength: 1, maxLength: 64 }
-                keyType: { type: string, enum: [ip, api_key, route] }
-                routePattern: { type: string, minLength: 1, maxLength: 256 }
-                capacity: { type: integer, minimum: 1, maximum: 1000000 }
-                refillPerSec: { type: integer, minimum: 1, maximum: 1000000 }
-                failMode: { type: string, enum: [open, closed], default: open }
+        content: { application/json: { schema: { $ref: "#/components/schemas/RuleRequest" } } }
       responses:
-        "201": { description: Created }
-        "400": { description: Invalid input }
-        "409": { description: Rule name already exists }
-        "503": { description: Database unavailable }
+        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/SavedRule" } } } }
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/SavedRule" } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/DatabaseDown" }
+
   /api/rules/{id}:
     delete:
-      summary: Delete a rate-limit rule
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      summary: Delete a rule
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, pattern: "^rule_[a-z0-9]{1,32}$" } }]
       responses:
         "204": { description: Deleted }
-        "404": { description: Rule not found }
-        "503": { description: Database unavailable }
+        "404": { description: No such rule, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: The default rule cannot be deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/DatabaseDown" }
+
   /api/health:
     get:
-      summary: Instance and dependency health
+      summary: Health of this instance and its dependencies
+      description: Always 200. `status` is `ok` only when the database, the counter store and the upstream answer and the rules are fresh.
       responses:
-        "200": { description: "OK, status is ok or degraded" }
+        "200":
+          description: OK or degraded
+          content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } }
+
+components:
+  headers:
+    RateLimitRule: { description: "Name of the rule that applied, or `none`", schema: { type: string } }
+    RateLimitLimit: { description: "The rule's capacity", schema: { type: integer } }
+    RateLimitRemaining: { description: "Whole tokens left. Absent when the request was let through without counting", schema: { type: integer } }
+    RateLimitReset: { description: "Seconds until the bucket is full again", schema: { type: integer } }
+    RetryAfter: { description: "Seconds until the request would succeed. Only on 429", schema: { type: integer, minimum: 1 } }
+    RateLimitBypass: { description: "`true` when the counter store was unavailable and the rule fails open", schema: { type: string, enum: ["true"] } }
+    ServedBy: { description: "The API instance that answered", schema: { type: string } }
+
+  responses:
+    Invalid: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    WrongMethod: { description: Method not allowed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    DatabaseDown: { description: The database is unavailable. Checks keep working from the rules in memory, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties: { error: { type: string } }
+
+    CheckRequest:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:@/+=-]+$", description: Whose bucket. Ignored by `route` rules }
+        route: { type: string, maxLength: 256, default: "/", pattern: "^/[^\\s]*$" }
+        tokens: { type: integer, minimum: 1, maximum: 100, default: 1, description: "Must not be more than the rule's capacity" }
+
+    Decision:
+      type: object
+      required: [allowed, key, route, bypass, servedBy, trace]
+      properties:
+        allowed: { type: boolean }
+        key: { type: string }
+        route: { type: string }
+        rule: { oneOf: [{ $ref: "#/components/schemas/Rule" }, { type: "null" }] }
+        limit: { type: [integer, "null"] }
+        remaining: { type: [integer, "null"], description: "null when bypassed" }
+        resetSeconds: { type: [integer, "null"] }
+        retryAfterSeconds: { type: integer, description: "0 unless refused" }
+        bypass: { type: boolean }
+        error: { type: string, description: "Only on 429" }
+        servedBy: { type: string }
+        trace:
+          type: array
+          description: Every step this request took, with timings, for the web page and terminal
+          items: { type: object, properties: { node: { type: string }, action: { type: string }, result: { type: string }, ms: { type: number } } }
+
+    RuleRequest:
+      type: object
+      required: [name, keyType, routePattern, capacity, refillPerSec]
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,63}$" }
+        keyType: { type: string, enum: [ip, api_key, route] }
+        routePattern: { type: string, maxLength: 256, description: "`*`, an exact path such as /orders, or a prefix such as /orders/*. The rule named default must keep `*`", pattern: "^(\\*|/[A-Za-z0-9._~/-]*)$" }
+        capacity: { type: integer, minimum: 1, maximum: 1000000 }
+        refillPerSec: { type: integer, minimum: 1, maximum: 1000000 }
+        failMode: { type: string, enum: [open, closed], default: open }
+
+    Rule:
+      allOf:
+        - { $ref: "#/components/schemas/RuleRequest" }
+        - type: object
+          required: [id, failMode, updatedAt]
+          properties:
+            id: { type: string }
+            updatedAt: { type: string, format: date-time }
+
+    SavedRule:
+      allOf:
+        - { $ref: "#/components/schemas/Rule" }
+        - type: object
+          properties: { version: { type: string } }
+
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        instance: { type: string }
+        database: { type: string, enum: [up, down] }
+        cache: { type: string, enum: [up, down] }
+        upstream: { type: string, enum: [up, down] }
+        rules:
+          type: object
+          properties:
+            count: { type: integer }
+            version: { type: string }
+            ageMs: { type: integer }
+            stale: { type: boolean, description: "The database could not be asked, so rule changes are not being seen" }
+            loaded: { type: boolean }
+        allowed: { type: integer, description: Checks allowed by this instance since it started }
+        limited: { type: integer }
+        bypassed: { type: integer, description: Requests let through because the counters were unavailable }
+        refused: { type: integer, description: Requests refused because the counters were unavailable and the rule fails closed }

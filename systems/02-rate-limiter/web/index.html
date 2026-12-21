@@ -1,14 +1,151 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>02. Rate Limiter — System Design Lab</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Design Lab · Rate Limiter</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
+  <header>
+    <div class="brand"><span class="prompt">$</span> system-design-lab <span class="muted">/ 02 rate-limiter</span></div>
+    <div id="health" class="pills" aria-live="polite"></div>
+  </header>
+  <p id="summary" class="summary muted"></p>
+  <nav id="tabs">
+    <button data-tab="play" class="active">Playground</button>
+    <button data-tab="rules">Rules</button>
+    <button data-tab="scenarios">Scenarios</button>
+    <button data-tab="load">Load &amp; chaos</button>
+    <button data-tab="design">Design</button>
+    <button data-tab="catalog">Ten systems</button>
+  </nav>
   <main>
-    <h1>02. Rate Limiter and API Gateway</h1>
-    <p>Scaffold ready. Implement the API and interactive UI next.</p>
+    <section class="panel diagram-panel">
+      <div class="bar"><h2>Architecture</h2><span id="traffic" class="muted" hidden>Dots illustrate load, not one per request.</span></div>
+      <div class="map-scroll"><div id="diagram"></div></div>
+      <p id="detail" class="detail" aria-live="polite"></p>
+      <div id="services" class="services"></div>
+      <h3>Request path</h3>
+      <ol id="hops" class="hops"><li class="muted">Ask the limiter or call the guarded service to watch a request travel.</li></ol>
+    </section>
+
+    <section data-view="play">
+      <div class="panel">
+        <h2>Ask the limiter</h2>
+        <p class="muted">Each key has its own token bucket. Send a burst and watch it empty, then refill.</p>
+        <div class="split">
+          <form id="check-form">
+            <div class="row">
+              <label>Key (client or API key) <input name="key" required maxlength="128" value="alice"></label>
+              <label>Route <input name="route" required maxlength="256" value="/orders"></label>
+            </div>
+            <div class="row">
+              <label>Tokens per request <input name="tokens" type="number" min="1" max="100" value="1"></label>
+              <label>Burst size <input name="count" type="number" min="2" max="100" value="15"></label>
+            </div>
+            <div class="row">
+              <button class="primary" data-action="once">Check once</button>
+              <button data-action="burst">Send a burst</button>
+            </div>
+          </form>
+          <figure class="gauge" id="gauge" aria-live="polite"></figure>
+        </div>
+        <div id="check-strip" class="strip" aria-label="Result of each request"></div>
+        <div class="legend keys">
+          <span><i class="cell ok"></i>allowed</span><span><i class="cell limited"></i>limited (429)</span>
+          <span><i class="cell bypass"></i>let through, counters down</span><span><i class="cell failed"></i>refused or failed</span>
+        </div>
+        <div id="check-result" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Guard a service</h2>
+        <p class="muted">Requests to <code>/gw/…</code> are limited by the matching rule, then forwarded to the upstream service. A refused request never reaches it.</p>
+        <form id="guard-form">
+          <div class="row">
+            <label>Path <input name="path" required maxlength="256" value="/gw/orders"></label>
+            <label>X-Api-Key (for api_key rules) <input name="apiKey" maxlength="128" placeholder="optional"></label>
+          </div>
+          <div class="row">
+            <button class="primary" data-action="once">Send a request</button>
+            <button data-action="burst">Send 25 quickly</button>
+          </div>
+        </form>
+        <div id="guard-strip" class="strip" aria-label="Result of each guarded request"></div>
+        <div id="guard-result" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section data-view="rules" hidden>
+      <div class="panel">
+        <div class="bar"><h2>Rules in force</h2><button id="rules-refresh">Refresh</button></div>
+        <p class="muted">The most specific route wins: an exact path beats a prefix, a longer prefix beats a shorter one, and <code>*</code> is the last resort.</p>
+        <div class="scroll"><table id="rules-table"></table></div>
+      </div>
+      <div class="panel">
+        <h2>Create or update a rule</h2>
+        <p class="muted">Using an existing name updates that rule. Other instances pick the change up within a second.</p>
+        <form id="rule-form">
+          <div class="row">
+            <label>Name <input name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9\-]*" value="orders"></label>
+            <label>Route pattern <input name="routePattern" required maxlength="256" value="/orders" title="*, /path or /prefix/*"></label>
+          </div>
+          <div class="row">
+            <label>Limit per <select name="keyType"><option value="ip">ip</option><option value="api_key">api_key</option><option value="route">route (shared)</option></select></label>
+            <label>Burst (capacity) <input name="capacity" type="number" min="1" max="1000000" value="5" required></label>
+            <label>Refill per second <input name="refillPerSec" type="number" min="1" max="1000000" value="1" required></label>
+            <label>If counters are down <select name="failMode"><option value="open">fail open</option><option value="closed">fail closed</option></select></label>
+          </div>
+          <button class="primary">Save rule</button>
+        </form>
+        <div id="rule-result" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section data-view="scenarios" hidden>
+      <div class="panel">
+        <div class="bar"><h2>Scenarios</h2><span id="score" class="muted"></span><button id="run-all" class="primary">Run all</button></div>
+        <p class="muted">Each one sends real requests, injects real failures and compares the answer with what was expected.</p>
+        <progress id="progress" max="1" value="0" aria-label="Scenarios passed"></progress>
+        <div id="scenario-list"></div>
+      </div>
+    </section>
+
+    <section data-view="load" hidden>
+      <div class="panel">
+        <h2>Inject a failure</h2>
+        <p class="muted">Set a fault, then go to the Playground and ask the limiter. Fail-open rules let requests through marked as bypassed; fail-closed rules answer 503.</p>
+        <div id="faults"></div>
+      </div>
+      <div class="panel">
+        <h2>Load test</h2>
+        <p class="muted">Checks for 50 API keys, most of them for two hot keys. Hot keys run out of tokens and are limited; that is the limiter working, not an error.</p>
+        <form id="load-form" class="row">
+          <label>Seconds <input name="seconds" type="number" min="1" max="60" value="15"></label>
+          <label>Concurrent users <input name="concurrency" type="number" min="1" max="100" value="20"></label>
+          <button class="primary">Start</button>
+        </form>
+        <div id="tiles" class="tiles"></div>
+        <h3>Throughput (requests per second)</h3>
+        <div id="chart-rps" class="chart"></div>
+        <h3>Latency (milliseconds)</h3>
+        <div class="legend"><span><i class="s1"></i>p50</span><span><i class="s2"></i>p95</span></div>
+        <div id="chart-latency" class="chart"></div>
+        <details><summary>Data table</summary><div class="scroll"><table id="load-table"></table></div></details>
+      </div>
+    </section>
+
+    <section data-view="design" hidden>
+      <div class="panel"><h2>Request flows</h2><div id="flows" class="flows"></div></div>
+      <div class="panel"><h2>Technology choices</h2><div id="tech" class="cards"></div></div>
+      <div class="panel"><h2>Decisions</h2><div id="decisions" class="cards"></div></div>
+    </section>
+
+    <section data-view="catalog" hidden>
+      <div class="panel"><h2>Roadmap</h2><div id="catalog" class="cards"></div></div>
+    </section>
   </main>
 </body>
 </html>

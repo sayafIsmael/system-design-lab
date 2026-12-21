@@ -17,6 +17,11 @@ func TestScenarios(t *testing.T) {
 	if control == "" {
 		t.Skip("CONTROL_URL is not set: start the stack and use `lab test`")
 	}
+	probe, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if running := lib.ActiveSystem(probe, control); running != urlshortener.Manifest.ID {
+		t.Skipf("the running stack is %q, not %q", running, urlshortener.Manifest.ID)
+	}
 	for _, scenario := range urlshortener.Scenarios {
 		t.Run(scenario.ID, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

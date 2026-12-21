@@ -4,6 +4,16 @@ setlocal
 cd /d "%~dp0"
 if not defined LAB_PORT set "LAB_PORT=8080"
 
+rem System 01 runs unless LAB_SYSTEM names another one by number or folder, for example: set LAB_SYSTEM=02
+rem Only one system can run at a time: stop the current one with "lab down" first.
+if not defined LAB_SYSTEM goto systemchosen
+set "SYSTEM_DIR="
+for /d %%D in ("systems\%LAB_SYSTEM%*") do if exist "%%D\compose.yaml" set "SYSTEM_DIR=%%D"
+if not defined SYSTEM_DIR echo No system matches LAB_SYSTEM=%LAB_SYSTEM%. Look in the systems folder.& exit /b 1
+set "COMPOSE_FILE=%SYSTEM_DIR%\compose.yaml"
+echo System: %SYSTEM_DIR%
+:systemchosen
+
 where docker >nul 2>nul || (echo Docker is not installed. Install Docker Desktop first. & exit /b 1)
 docker info >nul 2>nul || (echo Docker is not running. Start Docker Desktop and try again. & exit /b 1)
 
@@ -68,4 +78,6 @@ echo   lab logs [service]  follow logs
 echo   lab stop api-1      stop one service, to watch failover
 echo   lab start api-1     bring it back
 echo   lab arch ^| run all  any terminal command, run once
+echo.
+echo   set LAB_SYSTEM=02    run system 02 instead of 01 (lab down first)
 exit /b 0

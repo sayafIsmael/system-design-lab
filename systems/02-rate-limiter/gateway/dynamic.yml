@@ -1,6 +1,6 @@
 # Edge routes: balances the two API instances, exposes the lab controls, passes
 # page requests to the static file server.
-# Traefik overwrites X-Real-Ip from untrusted clients, so the rate limiter cannot be fooled.
+# Traefik overwrites X-Real-Ip from untrusted clients, so a client cannot choose its own bucket.
 http:
   routers:
     page:
@@ -9,6 +9,12 @@ http:
       service: web
     api:
       rule: "PathPrefix(`/api/`)"
+      priority: 90
+      service: api
+      middlewares: [limit-body, retry]
+    # Requests to the protected service: the API limits them, then forwards them (/gw/x -> /x).
+    guard:
+      rule: "PathPrefix(`/gw/`)"
       priority: 90
       service: api
       middlewares: [limit-body, retry]
@@ -27,6 +33,8 @@ http:
     limit-body:
       buffering:
         maxRequestBodyBytes: 16384
+    # Tries the other instance when one cannot be reached. A request that was processed but whose
+    # answer was lost is repeated and may use a token twice: the limit errs on the strict side (ADR 0004).
     retry:
       retry:
         attempts: 2
