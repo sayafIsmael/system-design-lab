@@ -19,12 +19,13 @@ import (
 type system struct {
 	manifest  lib.Manifest
 	scenarios []lib.Scenario
+	load      *lib.LoadProfile
 }
 
 // Every built system is registered here.
 var systems = map[string]system{
-	"01-url-shortener": {urlshortener.Manifest, urlshortener.Scenarios},
-	"02-rate-limiter":  {ratelimiter.Manifest, ratelimiter.Scenarios},
+	"01-url-shortener": {urlshortener.Manifest, urlshortener.Scenarios, urlshortener.Load},
+	"02-rate-limiter":  {ratelimiter.Manifest, ratelimiter.Scenarios, ratelimiter.Load},
 }
 
 var runPath = regexp.MustCompile(`^/lab/scenarios/([\w-]+)/run$`)
@@ -114,17 +115,18 @@ func main() {
 			if err != nil {
 				return err
 			}
+			if chosen.load == nil {
+				return lib.Fail(404, "This system has no load profile")
+			}
 			seconds := clamp(body["seconds"], 10, 1, 60)
 			concurrency := clamp(body["concurrency"], 20, 1, 100)
 			if !busy.CompareAndSwap(false, true) {
 				return lib.Fail(409, taken)
 			}
-			loadMu.Lock()
-			load = loadState{Running: true, Seconds: seconds, Concurrency: concurrency, Series: []second{}}
-			loadMu.Unlock()
+			resetLoad(seconds, concurrency, chosen.load.HitLabel)
 			go func() {
 				defer busy.Store(false)
-				if err := startLoad(base, seconds, concurrency); err != nil {
+				if err := startLoad(base, seconds, concurrency, chosen.load); err != nil {
 					log.Printf("[load] %v", err)
 				}
 			}()

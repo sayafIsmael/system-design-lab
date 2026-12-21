@@ -81,4 +81,5 @@ var Manifest = lib.Manifest{
 		{"Stream for clicks", "Redirects never wait for analytics."},
 		{"Limiter fails open", "Availability of writes matters more than the limit."},
 	},
+	Metrics: []lib.Metric{{Key: "queued", Label: "click events in stream"}, {Key: "clicksDropped", Label: "clicks dropped"}},
 }

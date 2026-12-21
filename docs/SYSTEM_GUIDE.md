@@ -53,13 +53,22 @@ A failure scenario injects the fault, checks behaviour during it, removes it and
 
 ## Adding a system
 
-1. `docker run --rm -v "${PWD}:/src" -w /src golang:1.27-alpine go run ./platform/tools/newsystem 02-rate-limiter`
+1. `docker run --rm -v "${PWD}:/src" -w /src golang:1.27-alpine go run ./platform/tools/newsystem 03-notification-service`
 2. Write steps 1 to 4 before any code.
-3. Copy `compose.yaml`, `system.go`, `scenarios.go` and `gateway/` from system 01 and adapt them.
-   Register the system in `platform/control/server.go`.
-4. Point `compose.yaml` at the root and the launchers at the new system when it becomes the default.
+3. Copy `compose.yaml`, `system.go`, `scenarios.go`, `gateway/` and `web/` from the newest built system and adapt them.
+   Set `SYSTEM: NN-name` as a build argument in the compose file.
+4. Register the system in `platform/control/server.go`: its `Manifest`, its `Scenarios` and its `Load` profile.
+5. Terminal commands that only make sense for this system go in `platform/cli/<name>.go`, registered in `systemCommands`.
+6. Set its status in `systems/catalog.json` to `built` only when it passes the structure check.
 
-Today the launchers and the CI smoke test run system 01. Making them take a system number is part of building system 02.
+What the platform gives every system, so nothing in it is written twice:
+
+- **One Dockerfile.** `SYSTEM` selects the folder. Every `main` package under `systems/NN-name/services/` becomes a program named after its folder.
+- **Launchers.** `LAB_SYSTEM=NN` selects the system; without it `lab` runs system 01. One system runs at a time, because they share port 8080. Each system keeps its own data volume.
+- **Control service.** Faults (`cache`, `database`), scenarios and load, driven by the system's `Manifest.Metrics`, `Scenarios` and `Load`. `Manifest.Metrics` names the `/api/health` fields the terminal shows under `status`.
+- **Integration tests skip themselves** when the running stack is another system (`lib.ActiveSystem`), so `go test ./...` is safe whichever system is up.
+
+A system's `README.md` has a table of claims, and its tests check that every scenario it lists exists (see system 02's `TestReadmeAndScenariosAgree`).
 
 ## Quality bar
 

@@ -12,10 +12,14 @@ import (
 )
 
 func request(base, method, path string, body any) (lib.Reply, error) {
+	return requestWith(base, nil, method, path, body)
+}
+
+func requestWith(base string, extra map[string]string, method, path string, body any) (lib.Reply, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	started := time.Now()
-	res, data, err := lib.Send(ctx, method, base+path, nil, body)
+	res, data, err := lib.Send(ctx, method, base+path, extra, body)
 	if err != nil {
 		return lib.Reply{}, err
 	}
@@ -41,7 +45,11 @@ type run struct {
 type abort struct{ err error }
 
 func (r *run) Request(method, path string, body any) lib.Reply {
-	reply, err := request(r.base, method, path, body)
+	return r.RequestWith(nil, method, path, body)
+}
+
+func (r *run) RequestWith(headers map[string]string, method, path string, body any) lib.Reply {
+	reply, err := requestWith(r.base, headers, method, path, body)
 	if err != nil {
 		panic(abort{err})
 	}

@@ -9,12 +9,13 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -28,18 +29,24 @@ var (
 	public  = c.Str("PUBLIC_URL", "http://localhost:8080")
 )
 
-// call decodes the JSON body into out and returns the status.
-func call(base, path, method string, body, out any) (int, error) {
+// callFull decodes the JSON body into out and returns the status and the response headers.
+func callFull(base, path, method string, body, out any) (int, http.Header, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	res, data, err := c.Send(ctx, method, base+path, map[string]string{"X-Lab": "1"}, body)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if out != nil {
 		_ = json.Unmarshal(data, out)
 	}
-	return res.StatusCode, nil
+	return res.StatusCode, res.Header, nil
+}
+
+// call is callFull without the headers.
+func call(base, path, method string, body, out any) (int, error) {
+	status, _, err := callFull(base, path, method, body, out)
+	return status, err
 }
 
 type failure struct {
@@ -48,12 +55,14 @@ type failure struct {
 
 type systemInfo struct {
 	Manifest struct {
+		ID           string              `json:"id"`
 		Name         string              `json:"name"`
 		Summary      string              `json:"summary"`
 		Architecture []string            `json:"architecture"`
 		Services     []c.Service         `json:"services"`
 		Flows        map[string][]string `json:"flows"`
 		Decisions    [][2]string         `json:"decisions"`
+		Metrics      []c.Metric          `json:"metrics"`
 	} `json:"manifest"`
 	Scenarios []c.Scenario `json:"scenarios"`
 	Catalog   []struct {
@@ -66,21 +75,52 @@ func system() (s systemInfo, err error) {
 	return
 }
 
+// help lists the commands every system has. Commands of one system are in its own file.
 var help = [][2]string{
 	{"arch", "architecture diagram with live health"},
-	{"flow redirect|create", "animated walk through a request"},
+	{"flow [name]", "animated walk through a request"},
 	{"decisions", "why it is built this way"},
 	{"systems", "the ten-system roadmap"},
-	{"status", "health, faults and queue"},
-	{"shorten <url> [alias]", "create a short link"},
-	{"trace <code>", "every hop of a redirect, with timings"},
-	{"links", "recent links and click counts"},
+	{"status", "health, faults and metrics"},
 	{"scenarios", "list test scenarios"},
 	{"run <id>|all", "run scenarios and show each check"},
 	{"load [seconds] [users]", "load test with live graphs"},
 	{"break cache|database [slow]", "inject a failure"},
 	{"heal", "remove all failures"},
 	{"exit", "leave the terminal (the system keeps running)"},
+}
+
+// command is something only one system understands.
+type command struct {
+	name, usage, help string
+	run               func(args []string) error
+}
+
+// systemCommands are registered by the files of each system, keyed by system ID.
+var systemCommands = map[string][]command{}
+
+var (
+	activeOnce sync.Once
+	activeID   string
+)
+
+// active returns the ID of the running system, or "" when it cannot be reached.
+func active() string {
+	activeOnce.Do(func() {
+		if s, err := system(); err == nil {
+			activeID = s.Manifest.ID
+		}
+	})
+	return activeID
+}
+
+// helpRows are the commands of the running system, with its own commands before the shared ones.
+func helpRows() [][2]string {
+	var rows [][2]string
+	for _, cmd := range systemCommands[active()] {
+		rows = append(rows, [2]string{cmd.usage, cmd.help})
+	}
+	return append(rows, help...)
 }
 
 var looks = map[string]struct {
@@ -93,12 +133,18 @@ var looks = map[string]struct {
 	"unknown": {"○", "no probe", c.Dim},
 }
 
-type health struct {
-	Instance      string `json:"instance"`
-	Database      string `json:"database"`
-	Cache         string `json:"cache"`
-	Queued        *int   `json:"queued"`
-	ClicksDropped *int   `json:"clicksDropped"`
+// health is whatever the API reports. Only a few fields are the same for every system.
+type health map[string]any
+
+func (h health) text(key string) string {
+	v, ok := h[key]
+	if !ok || v == nil {
+		return ""
+	}
+	if f, isNumber := v.(float64); isNumber {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 type faultState struct {
@@ -107,12 +153,12 @@ type faultState struct {
 
 type snapshot struct {
 	faults map[string]faultState
-	health *health
+	health health
 	state  map[string]string
 }
 
-// live shows only what can be observed from outside. The worker has no health check.
-func live() (snapshot, error) {
+// live shows only what can be observed from outside. Services without a probe stay "unknown".
+func live(services []c.Service) (snapshot, error) {
 	now := snapshot{faults: map[string]faultState{}}
 	if _, err := call(control, "/lab/faults", "GET", nil, &now.faults); err != nil {
 		return now, err
@@ -122,9 +168,9 @@ func live() (snapshot, error) {
 	for range 6 {
 		var h health
 		if status, err := call(gateway, "/api/health", "GET", nil, &h); err == nil && status == 200 {
-			seen[h.Instance] = true
+			seen[h.text("instance")] = true
 			if now.health == nil {
-				now.health = &h
+				now.health = h
 			}
 		}
 	}
@@ -136,27 +182,33 @@ func live() (snapshot, error) {
 		}
 		return "down"
 	}
+	// A dependency is down when a fault was injected or the API says so.
 	dependency := func(name string) string {
 		mode := now.faults[name].Mode
-		reported := ""
-		if now.health != nil {
-			reported = map[string]string{"cache": now.health.Cache, "database": now.health.Database}[name]
-		}
 		switch {
-		case mode == "down" || reported == "down":
+		case mode == "down" || now.health.text(name) == "down":
 			return "down"
 		case mode == "slow":
 			return "slow"
-		case now.health != nil:
+		case now.health != nil && now.health.text(name) != "":
 			return "up"
 		}
 		return "unknown"
 	}
-	now.state = map[string]string{
-		"gateway": updown(web || now.health != nil), "web": updown(web),
-		"api-1": updown(seen["api-1"]), "api-2": updown(seen["api-2"]),
-		"cache": dependency("cache"), "database": dependency("database"),
-		"worker": "unknown", "control": "up",
+	now.state = map[string]string{}
+	for _, s := range services {
+		switch {
+		case s.ID == "gateway":
+			now.state[s.ID] = updown(web || now.health != nil)
+		case s.ID == "web":
+			now.state[s.ID] = updown(web)
+		case s.ID == "control":
+			now.state[s.ID] = "up"
+		case strings.HasPrefix(s.ID, "api-"):
+			now.state[s.ID] = updown(seen[s.ID])
+		default:
+			now.state[s.ID] = dependency(s.ID)
+		}
 	}
 	return now, nil
 }
@@ -207,7 +259,7 @@ func arch() error {
 	if err != nil {
 		return err
 	}
-	now, err := live()
+	now, err := live(s.Manifest.Services)
 	if err != nil {
 		return err
 	}
@@ -225,33 +277,35 @@ func flow(name string) error {
 	if err != nil {
 		return err
 	}
-	if name == "" {
-		name = "redirect"
+	var names []string
+	for n := range s.Manifest.Flows {
+		names = append(names, n)
 	}
-	steps, ok := s.Manifest.Flows[name]
-	if !ok {
-		var names []string
-		for n := range s.Manifest.Flows {
-			names = append(names, n)
-		}
-		slices.Sort(names)
+	slices.Sort(names)
+	if name != "" && s.Manifest.Flows[name] == nil {
 		fmt.Println(c.Red("Unknown flow. Try: " + strings.Join(names, ", ")))
 		return nil
 	}
-	fmt.Printf("\n  %s\n\n", c.Bold(name+" flow"))
-	for i, step := range steps {
-		if term.IsTerminal(int(os.Stdout.Fd())) {
-			time.Sleep(350 * time.Millisecond)
+	if name != "" {
+		names = []string{name}
+	}
+	for _, n := range names {
+		fmt.Printf("\n  %s\n\n", c.Bold(n+" flow"))
+		steps := s.Manifest.Flows[n]
+		for i, step := range steps {
+			if term.IsTerminal(int(os.Stdout.Fd())) {
+				time.Sleep(350 * time.Millisecond)
+			}
+			line := firstWord.ReplaceAllStringFunc(step, c.Cyan)
+			if m := hop.FindStringSubmatch(step); m != nil {
+				line = c.Cyan(m[1]) + m[2] + c.Dim("─▶") + m[3] + c.Magenta(m[4]) + m[5]
+			}
+			branch := "├"
+			if i == len(steps)-1 {
+				branch = "└"
+			}
+			fmt.Printf("  %s %s  %s\n", c.Dim(branch), c.Bold(strconv.Itoa(i+1)), line)
 		}
-		line := firstWord.ReplaceAllStringFunc(step, c.Cyan)
-		if m := hop.FindStringSubmatch(step); m != nil {
-			line = c.Cyan(m[1]) + m[2] + c.Dim("─▶") + m[3] + c.Magenta(m[4]) + m[5]
-		}
-		branch := "├"
-		if i == len(steps)-1 {
-			branch = "└"
-		}
-		fmt.Printf("  %s %s  %s\n", c.Dim(branch), c.Bold(strconv.Itoa(i+1)), line)
 	}
 	return nil
 }
@@ -261,7 +315,7 @@ func status() error {
 	if err != nil {
 		return err
 	}
-	now, err := live()
+	now, err := live(s.Manifest.Services)
 	if err != nil {
 		return err
 	}
@@ -276,124 +330,20 @@ func status() error {
 	if len(faults) > 0 {
 		injected = c.Yellow(strings.Join(faults, ", "))
 	}
-	answered, queued, dropped := "?", "?", "?"
-	if h := now.health; h != nil {
-		answered = h.Instance
-		if h.Queued != nil {
-			queued = strconv.Itoa(*h.Queued)
-		}
-		if h.ClicksDropped != nil {
-			dropped = strconv.Itoa(*h.ClicksDropped)
-		}
+	answered := now.health.text("instance")
+	if answered == "" {
+		answered = "?"
 	}
-	fmt.Println(c.Box("status", c.Table([][]string{
-		{"answered by", answered}, {"injected faults", injected},
-		{"click events in stream", queued}, {"clicks dropped", dropped},
-	}), 40))
+	rows := [][]string{{"answered by", answered}, {"injected faults", injected}}
+	for _, m := range s.Manifest.Metrics {
+		value := now.health.text(m.Key)
+		if value == "" {
+			value = "?"
+		}
+		rows = append(rows, []string{m.Label, value})
+	}
+	fmt.Println(c.Box("status", c.Table(rows), 40))
 	fmt.Println(legend())
-	return nil
-}
-
-func shorten(target, alias string) error {
-	if target == "" {
-		fmt.Println("Usage: shorten <url> [alias]")
-		return nil
-	}
-	body := map[string]any{"url": target}
-	if alias != "" {
-		body["alias"] = alias
-	}
-	var data struct {
-		failure
-		ShortURL string `json:"shortUrl"`
-		ServedBy string `json:"servedBy"`
-	}
-	code, err := call(gateway, "/api/links", "POST", body, &data)
-	if err != nil {
-		return err
-	}
-	if code != 201 {
-		fmt.Println(c.Red(fmt.Sprintf("%d %s", code, data.Error)))
-		return nil
-	}
-	fmt.Printf("%s %s  %s\n", c.Green("✔"), c.Bold(data.ShortURL), c.Dim("by "+data.ServedBy))
-	return nil
-}
-
-func trace(code string) error {
-	if code == "" {
-		fmt.Println("Usage: trace <code>")
-		return nil
-	}
-	var data struct {
-		failure
-		URL      string `json:"url"`
-		Cache    string `json:"cache"`
-		ServedBy string `json:"servedBy"`
-		Trace    []struct {
-			Node, Action, Result string
-			Ms                   float64
-		} `json:"trace"`
-	}
-	status, err := call(gateway, "/api/resolve/"+url.PathEscape(code), "GET", nil, &data)
-	if err != nil {
-		return err
-	}
-	if data.ServedBy == "" {
-		data.ServedBy = "?"
-	}
-	slowest := 0.0
-	for _, h := range data.Trace {
-		slowest = math.Max(slowest, h.Ms)
-	}
-	lines := []string{c.Cyan("client") + " " + c.Dim("─▶") + " " + c.Cyan("gateway") + " " + c.Dim("─▶") + " " + c.Cyan(data.ServedBy), ""}
-	var rows [][]string
-	for i, h := range data.Trace {
-		branch, paint := "├─", c.Paint(c.Blue)
-		if i == len(data.Trace)-1 {
-			branch = "└─"
-		}
-		if h.Result == "unavailable" {
-			paint = c.Red
-		}
-		rows = append(rows, []string{c.Dim(branch), c.Magenta(h.Node), h.Action, c.Bold(h.Result),
-			c.Bar(h.Ms, slowest, 12, paint), c.Dim(fmt.Sprintf("%g ms", h.Ms))})
-	}
-	lines = append(lines, c.Table(rows)...)
-	outcome := c.Red(fmt.Sprintf("✖ %d %s", status, data.Error))
-	if status == 200 {
-		outcome = c.Green("✔ 302 → " + data.URL)
-	}
-	cache := ""
-	if data.Cache != "" {
-		cache = "cache " + data.Cache
-	}
-	fmt.Println(c.Box("GET /"+code, append(lines, "", outcome+"  "+c.Dim(cache)), 60))
-	return nil
-}
-
-func links() error {
-	var data struct {
-		failure
-		Links []struct {
-			Code, URL string
-			Clicks    int
-		} `json:"links"`
-	}
-	code, err := call(gateway, "/api/links", "GET", nil, &data)
-	if err != nil {
-		return err
-	}
-	if code != 200 {
-		fmt.Println(c.Red(data.Error))
-		return nil
-	}
-	rows := [][]string{{c.Dim("short"), c.Dim("clicks"), c.Dim("destination")}}
-	for _, l := range data.Links {
-		destination := []rune(l.URL)
-		rows = append(rows, []string{public + "/" + l.Code, strconv.Itoa(l.Clicks), string(destination[:min(50, len(destination))])})
-	}
-	fmt.Println(c.Box("recent links", c.Table(rows), 74))
 	return nil
 }
 
@@ -479,8 +429,13 @@ func loadTest(seconds, users string) error {
 		fmt.Println(c.Red(started.Error))
 		return nil
 	}
+	var label struct {
+		HitLabel string `json:"hitLabel"`
+	}
+	_, _ = call(control, "/lab/load", "GET", nil, &label)
+	width := max(len(label.HitLabel), 5)
 	fmt.Println(c.Dim(fmt.Sprintf("%ds with %d users\n", started.Seconds, started.Concurrency)))
-	fmt.Println(c.Dim(fmt.Sprintf("  sec  %-22s  req/s  p50 ms  p95 ms  hit %%  errors", "throughput")))
+	fmt.Println(c.Dim(fmt.Sprintf("  sec  %-22s  req/s  p50 ms  p95 ms  %*s  errors", "throughput", width, label.HitLabel)))
 	type point struct {
 		T, RPS, Errors, HitRatio int
 		P50, P95                 float64
@@ -501,8 +456,8 @@ func loadTest(seconds, users string) error {
 			if p.Errors > 0 {
 				paint = c.Red
 			}
-			fmt.Printf("  %3d  %s  %5d  %6g  %6g  %5d  %s\n", p.T, c.Bar(float64(p.RPS), float64(peak), 22, c.Blue),
-				p.RPS, p.P50, p.P95, p.HitRatio, paint(fmt.Sprintf("%6d", p.Errors)))
+			fmt.Printf("  %3d  %s  %5d  %6g  %6g  %*d  %s\n", p.T, c.Bar(float64(p.RPS), float64(peak), 22, c.Blue),
+				p.RPS, p.P50, p.P95, width, p.HitRatio, paint(fmt.Sprintf("%6d", p.Errors)))
 		}
 		shown = len(state.Series)
 		if !state.Running {
@@ -535,16 +490,22 @@ func loadTest(seconds, users string) error {
 
 // execute returns false when a one-shot command should exit with a failure.
 func execute(line string) (bool, error) {
-	words := append(strings.Fields(line), "", "", "")
+	fields := strings.Fields(line)
+	words := append(slices.Clone(fields), "", "", "")
 	command, a, b := words[0], words[1], words[2]
+	for _, own := range systemCommands[active()] {
+		if own.name == command {
+			return true, own.run(fields[1:])
+		}
+	}
 	switch command {
 	case "":
 	case "help":
 		var rows [][]string
-		for _, h := range help {
+		for _, h := range helpRows() {
 			rows = append(rows, []string{c.Cyan(h[0]), h[1]})
 		}
-		fmt.Println(c.Box("commands", c.Table(rows), 60))
+		fmt.Println(c.Box("commands", c.Table(rows), 70))
 	case "arch":
 		return true, arch()
 	case "flow":
@@ -577,12 +538,6 @@ func execute(line string) (bool, error) {
 		fmt.Println(c.Box(command, c.Table(rows), 74))
 	case "status":
 		return true, status()
-	case "shorten":
-		return true, shorten(a, b)
-	case "trace":
-		return true, trace(a)
-	case "links":
-		return true, links()
 	case "run":
 		return runScenarios(a)
 	case "load":
@@ -621,7 +576,7 @@ func complete(line string, pos int, key rune) (string, int, bool) {
 		return "", 0, false
 	}
 	var hits []string
-	for _, h := range help {
+	for _, h := range helpRows() {
 		if name := strings.Fields(h[0])[0]; strings.HasPrefix(name, line) {
 			hits = append(hits, name)
 		}

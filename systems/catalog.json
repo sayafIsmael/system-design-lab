@@ -1,6 +1,6 @@
 [
   { "id": "01-url-shortener", "name": "URL shortener", "proves": "Read-heavy scale", "status": "built" },
-  { "id": "02-rate-limiter", "name": "Rate limiter and API gateway", "proves": "Protecting services", "status": "planned" },
+  { "id": "02-rate-limiter", "name": "Rate limiter and API gateway", "proves": "Protecting services", "status": "built" },
   { "id": "03-notification-service", "name": "Notification service", "proves": "Reliable delivery", "status": "planned" },
   { "id": "04-chat", "name": "Chat (WhatsApp)", "proves": "Real-time at scale", "status": "planned" },
   { "id": "05-news-feed", "name": "News feed", "proves": "Fan-out", "status": "planned" },

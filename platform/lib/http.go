@@ -134,3 +134,21 @@ func Send(ctx context.Context, method, url string, headers map[string]string, bo
 	data, err := io.ReadAll(res.Body)
 	return res, data, err
 }
+
+// ActiveSystem asks the control service which system it is running, so that a test suite
+// can skip itself when another system's stack is up. It returns "" when nothing answers.
+func ActiveSystem(ctx context.Context, control string) string {
+	_, data, err := Send(ctx, "GET", control+"/lab/system", nil, nil)
+	if err != nil {
+		return ""
+	}
+	var answer struct {
+		Manifest struct {
+			ID string `json:"id"`
+		} `json:"manifest"`
+	}
+	if json.Unmarshal(data, &answer) != nil {
+		return ""
+	}
+	return answer.Manifest.ID
+}

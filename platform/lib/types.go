@@ -52,6 +52,8 @@ type Step struct {
 type ScenarioContext interface {
 	// Request fails the scenario if the system cannot be reached.
 	Request(method, path string, body any) Reply
+	// RequestWith is Request with extra request headers.
+	RequestWith(headers map[string]string, method, path string, body any) Reply
 	Check(title, request, expected, actual string, pass bool)
 	// Fault sets "cache" or "database" to "up", "down" or "slow".
 	Fault(target, mode string, latencyMs int)
@@ -120,6 +122,31 @@ func (f Flows) MarshalJSON() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// Metric names one field of a system's /api/health answer that the terminal shows under "status".
+type Metric struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// LoadRequest is one request a load test may send.
+type LoadRequest struct {
+	Method string
+	Path   string
+	Body   any
+}
+
+// LoadProfile tells the control service what traffic a system's load test sends.
+type LoadProfile struct {
+	// HitLabel names the ratio shown next to throughput, for example "cache hit %".
+	HitLabel string
+	// Setup prepares the system and returns the requests to send. The first two are sent most often.
+	Setup func(send func(method, path string, body any) (Reply, error)) ([]LoadRequest, error)
+	// Ok says whether a reply is a success. Anything else counts as an error.
+	Ok func(Reply) bool
+	// Hit says whether a reply counts towards the ratio named by HitLabel.
+	Hit func(Reply) bool
+}
+
 // Manifest drives the CLI and the web page.
 type Manifest struct {
 	ID      string `json:"id"`
@@ -130,6 +157,8 @@ type Manifest struct {
 	Services     []Service   `json:"services"`
 	Flows        Flows       `json:"flows"`
 	Decisions    [][2]string `json:"decisions"`
+	// Metrics are the /api/health fields worth showing in the terminal.
+	Metrics []Metric `json:"metrics"`
 }
 
 // Percentile picks the nearest rank from sorted values.

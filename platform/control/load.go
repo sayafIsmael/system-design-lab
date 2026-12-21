@@ -23,6 +23,7 @@ type second struct {
 
 type loadState struct {
 	Running     bool     `json:"running"`
+	HitLabel    string   `json:"hitLabel"`
 	Seconds     int      `json:"seconds"`
 	Concurrency int      `json:"concurrency"`
 	Series      []second `json:"series"`
@@ -41,28 +42,28 @@ func loadSnapshot() loadState {
 	return out
 }
 
-func startLoad(base string, seconds, concurrency int) error {
+// resetLoad marks a new run as started, before the first second has been measured.
+func resetLoad(seconds, concurrency int, hitLabel string) {
 	loadMu.Lock()
-	load = loadState{Running: true, Seconds: seconds, Concurrency: concurrency, Series: []second{}}
-	loadMu.Unlock()
+	defer loadMu.Unlock()
+	load = loadState{Running: true, HitLabel: hitLabel, Seconds: seconds, Concurrency: concurrency, Series: []second{}}
+}
+
+func startLoad(base string, seconds, concurrency int, profile *lib.LoadProfile) error {
 	defer func() {
 		loadMu.Lock()
 		load.Running = false
 		loadMu.Unlock()
 	}()
 
-	var codes []string
-	for i := range 10 {
-		reply, err := request(base, "POST", "/api/links", map[string]any{"url": "https://example.com/load/" + string(rune('0'+i))})
-		if err != nil {
-			return err
-		}
-		if reply.Status == 201 {
-			codes = append(codes, reply.Text("code"))
-		}
+	targets, err := profile.Setup(func(method, path string, body any) (lib.Reply, error) {
+		return request(base, method, path, body)
+	})
+	if err != nil {
+		return err
 	}
-	if len(codes) == 0 {
-		return errors.New("Could not create test links")
+	if len(targets) == 0 {
+		return errors.New("The load profile produced no requests")
 	}
 
 	var (
@@ -76,21 +77,22 @@ func startLoad(base string, seconds, concurrency int) error {
 	for range concurrency {
 		users.Go(func() {
 			for time.Now().Before(end) {
-				// Skewed traffic: 80% of requests go to two hot links.
-				pool := codes
+				// Skewed traffic: 80% of requests go to the two hot targets.
+				pool := targets
 				if rand.Float64() < 0.8 {
-					pool = codes[:min(2, len(codes))]
+					pool = targets[:min(2, len(targets))]
 				}
-				reply, err := request(base, "GET", "/"+pool[rand.IntN(len(pool))], nil)
+				target := pool[rand.IntN(len(pool))]
+				reply, err := request(base, target.Method, target.Path, target.Body)
 				mu.Lock()
 				if err != nil {
 					errorCount++
 				} else {
 					latencies = append(latencies, reply.Ms)
-					if reply.Status != 302 {
+					if !profile.Ok(reply) {
 						errorCount++
 					}
-					if reply.Headers["x-cache"] == "HIT" {
+					if profile.Hit(reply) {
 						hits++
 					}
 				}

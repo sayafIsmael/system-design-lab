@@ -1,19 +1,53 @@
 @base = http://localhost:8080
 
-### Check rate limit
+### Check a key against a route (try it several times: the bucket empties)
 POST {{base}}/api/check
 content-type: application/json
 
 { "key": "user-123", "route": "/orders", "tokens": 1 }
 
-### Create a rate-limit rule
+### Create a rule: 5 requests burst, 1 more each second, per API key
 POST {{base}}/api/rules
 content-type: application/json
 
-{ "name": "orders-default", "keyType": "api_key", "routePattern": "/orders", "capacity": 10, "refillPerSec": 5, "failMode": "open" }
+{ "name": "orders", "keyType": "api_key", "routePattern": "/orders", "capacity": 5, "refillPerSec": 1, "failMode": "open" }
 
-### List rules
+### A prefix rule that fails closed: a counter outage answers 503 instead of letting requests through
+POST {{base}}/api/rules
+content-type: application/json
+
+{ "name": "login", "keyType": "ip", "routePattern": "/login/*", "capacity": 3, "refillPerSec": 1, "failMode": "closed" }
+
+### List the rules
 GET {{base}}/api/rules
 
-### Health
+### The same check again: now the "orders" rule applies (the most specific route wins)
+POST {{base}}/api/check
+content-type: application/json
+
+{ "key": "user-123", "route": "/orders" }
+
+### More tokens than the rule holds: 400, not 429
+POST {{base}}/api/check
+content-type: application/json
+
+{ "key": "user-123", "route": "/orders", "tokens": 6 }
+
+### Invalid input: 400
+POST {{base}}/api/check
+content-type: application/json
+
+{ "route": "orders" }
+
+### Guard the upstream service. Repeat until 429: the upstream is not called when refused
+GET {{base}}/gw/orders?page=1
+X-Api-Key: user-123
+
+### Without the key an api_key rule answers 400
+GET {{base}}/gw/orders
+
+### Delete a rule (use the id from the list). The default rule answers 409
+DELETE {{base}}/api/rules/rule_default
+
+### Health of whichever instance answers
 GET {{base}}/api/health
