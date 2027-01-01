@@ -5,6 +5,12 @@ Read `docs/SYSTEM_GUIDE.md` before adding or changing a system.
 **Backend language: Go.** All backend code, in every current and future system, is written in Go:
 APIs, workers, control services, command-line tools and their tests. Do not add backend code in
 another language. The web front end stays plain JavaScript.
+This applies to every kind of development here, including new features, new systems, simulated
+external services, scripts that do more than launch Docker, and one-off tools. No TypeScript, Node,
+Python or other runtime. Server-side code that a dependency requires in its own language, such as a
+Valkey Lua script, stays short and inside a Go file.
+The structure check (rule 8) enforces this: other backend languages and `package.json` fail it, and
+JavaScript is allowed only under `systems/NN-name/web/`. Do not weaken the check to make it pass.
 
 **Reverse proxy: Traefik.** Every system uses Traefik as its edge and load balancer. Use nginx only
 for a job Traefik cannot do or does clearly worse, such as serving static files, and record why in an
