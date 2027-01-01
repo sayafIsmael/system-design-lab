@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: Notification service
+  version: 1.0.0
+  description: |
+    Every error body is `{ "error": "message" }`. Bodies are JSON objects of at most 16 KiB.
+servers: [{ url: "http://localhost:8080" }]
+
+paths:
+  /api/notifications:
+    post:
+      summary: Accept a notification for delivery
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/NewNotification" } } }
+      responses:
+        "202": { description: Stored and queued, content: { application/json: { schema: { $ref: "#/components/schemas/Notification" } } } }
+        "200": { description: Same key and body seen before. The existing notification, content: { application/json: { schema: { $ref: "#/components/schemas/Notification" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    get:
+      summary: List the newest dead notifications
+      parameters:
+        - { name: status, in: query, required: true, schema: { type: string, enum: [dead] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Newest first
+          content: { application/json: { schema: { type: object, properties: { notifications: { type: array, items: { $ref: "#/components/schemas/Notification" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/notifications/{id}:
+    get:
+      summary: Status and attempts of one notification
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Found, content: { application/json: { schema: { $ref: "#/components/schemas/Notification" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/notifications/{id}/retry:
+    post:
+      summary: Queue a dead notification again, with its attempt count reset
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "202": { description: Queued, content: { application/json: { schema: { $ref: "#/components/schemas/Notification" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/users/{userId}/preferences:
+    parameters: [{ name: userId, in: path, required: true, schema: { $ref: "#/components/schemas/UserId" } }]
+    get:
+      summary: Channels the user receives (all, unless changed)
+      responses:
+        "200": { description: Preferences, content: { application/json: { schema: { $ref: "#/components/schemas/Preferences" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace the user's preferences
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Preferences" } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/Preferences" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/health:
+    get:
+      summary: Health of one API instance
+      responses:
+        "200": { description: "`ok` or `degraded`, with dependency states" }
+
+components:
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Refused, with the reason
+      content: { application/json: { schema: { type: object, required: [error], properties: { error: { type: string } } } } }
+  schemas:
+    UserId: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+    Channel: { type: string, enum: [email, sms, push] }
+    NewNotification:
+      type: object
+      required: [channel, userId, to, body]
+      properties:
+        channel: { $ref: "#/components/schemas/Channel" }
+        userId: { $ref: "#/components/schemas/UserId" }
+        to: { type: string, minLength: 1, maxLength: 256, description: "Email address, phone number or device token" }
+        subject: { type: string, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+    Notification:
+      allOf:
+        - { $ref: "#/components/schemas/NewNotification" }
+        - type: object
+          required: [id, status, attempts, createdAt]
+          properties:
+            id: { type: string }
+            status: { type: string, enum: [queued, sending, sent, dead, suppressed] }
+            createdAt: { type: string, format: date-time }
+            attempts:
+              type: array
+              items:
+                type: object
+                properties:
+                  at: { type: string, format: date-time }
+                  result: { type: string, enum: [sent, temporary, permanent] }
+                  detail: { type: string }
+    Preferences:
+      type: object
+      required: [email, sms, push]
+      properties:
+        email: { type: boolean }
+        sms: { type: boolean }
+        push: { type: boolean }
