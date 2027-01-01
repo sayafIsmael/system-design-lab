@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 1 | URL shortener | MVP built |
 | 2 | Rate limiter and API gateway | MVP built |
-| 3 | Notification service | next |
+| 3 | Notification service | design written, code next |
 | 4 | Chat | planned |
 | 5 | News feed | planned |
 | 6 | Video platform | planned |
@@ -17,7 +17,7 @@
 
 - [x] First run on a real Docker engine, with measured results
 - [x] Backend ported to Go, gateway moved to Traefik
-- [ ] Remove the unused TypeScript files and npm setup
+- [x] Remove the unused TypeScript files and npm setup
 - [ ] Prometheus and Grafana as an optional profile
 - [ ] Manim animation of cache-aside and base62 encoding
 - [ ] Choose a licence before publishing

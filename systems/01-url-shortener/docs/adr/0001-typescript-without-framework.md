@@ -1,5 +1,7 @@
 # 0001. TypeScript on Node, no web framework, no front-end build
 
+The language choice is superseded by [0005](0005-go-backend.md): every backend is Go.
+
 ## Context
 The MVP must build quickly, stay small and be easy to read.
 

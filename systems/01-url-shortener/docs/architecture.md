@@ -281,7 +281,7 @@ Step-by-step fixes are in the [runbook](runbook.md).
 | No authentication | Anyone who can reach it can create links and use lab controls | Add it before exposing the gateway |
 | Local default password, no TLS | Unsafe outside one machine | Secrets store and TLS at the gateway |
 | Image tags not pinned by digest, no log rotation | Builds can change; logs can grow | Pin digests, cap log size |
-| No CI pipeline | Checks run only by hand | Run typecheck, checks and tests on every push |
+| No CI pipeline | Checks run only by hand | Not planned: the lab is not deployed |
 
 ## 11. Technology choices: why this, and why not that
 

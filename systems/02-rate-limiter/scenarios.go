@@ -355,9 +355,13 @@ var Scenarios = []lib.Scenario{
 		Run: func(ctx lib.ScenarioContext) {
 			r := defineRule(ctx, "api_key", 20, 1, "open")
 			replies := parallel(40, func() lib.Reply { return check(ctx, "shared", r.route, 1) })
-			ok, refused, slowest := 0, 0, 0.0
+			ok, refused, unchecked, slowest := 0, 0, 0, 0.0
 			served := map[string]bool{}
 			for _, reply := range replies {
+				// Let through because Valkey did not answer in time (ADR 0003): not counted by any bucket.
+				if reply.Headers["x-ratelimit-bypass"] == "true" {
+					unchecked++
+				}
 				switch reply.Status {
 				case 200:
 					ok++
@@ -370,6 +374,8 @@ var Scenarios = []lib.Scenario{
 			// The bucket refills one token a second, so a slow burst may earn a token or two.
 			most := 20 + int(math.Ceil(slowest/1000))
 			ctx.Check("Both instances took part", "40 parallel POST /api/check", "answers from 2 instances", fmt.Sprintf("%d instances", len(served)), len(served) >= 2)
+			ctx.Check("Every check reached the shared counter", "40 parallel POST /api/check", "0 failed open",
+				fmt.Sprintf("%d failed open", unchecked), unchecked == 0)
 			ctx.Check("Exactly the capacity is allowed", "40 parallel POST /api/check, capacity 20", fmt.Sprintf("20 allowed (at most %d), the rest refused", most),
 				fmt.Sprintf("%d allowed, %d refused", ok, refused), ok >= 20 && ok <= most && ok+refused == 40)
 			r.drop(ctx)

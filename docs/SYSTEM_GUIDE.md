@@ -7,6 +7,7 @@ The contract every system follows, so that a reviewer who has read one can read 
 - Every backend is written in **Go**, for all current and future systems: services, workers, the
   control service, tools and tests ([ADR 0005](../systems/01-url-shortener/docs/adr/0005-go-backend.md)).
   The web front end is plain JavaScript.
+  The structure check fails on backend code in another language, and on JavaScript outside a system's `web/`.
 - Every system's edge and load balancer is **Traefik**
   ([ADR 0006](../systems/01-url-shortener/docs/adr/0006-traefik-edge.md)). nginx is used only where
   Traefik cannot do the job or does it clearly worse, such as serving static files.
@@ -44,7 +45,7 @@ systems/NN-name/
 | 7. Scenarios | scenarios.go | All four groups are covered and pass |
 | 8. Front end | web/ | A stranger can try the system without reading code |
 | 9. Measure | README results | Numbers recorded with machine specs |
-| 10. Publish | catalog.json status `built` | The structure check and CI pass |
+| 10. Publish | catalog.json status `built` | The structure check, `lab test` and `lab run all` pass |
 
 ## Scenario groups
 

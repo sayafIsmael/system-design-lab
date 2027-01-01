@@ -1,5 +1,4 @@
-# Dependencies and build output
-node_modules/
+# Build output
 dist/
 build/
 coverage/
@@ -13,7 +12,6 @@ coverage/
 
 # Logs and reports
 *.log
-npm-debug.log*
 systems/*/results/local/
 
 # Manim and media scratch
