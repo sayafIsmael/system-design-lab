@@ -1,0 +1,139 @@
+# System 04. Started by `LAB_SYSTEM=04 sh lab.sh up` (see docs/SYSTEM_GUIDE.md), or directly:
+#   docker compose -f systems/04-chat/compose.yaml up --build
+name: sdlab-chat
+
+x-app: &app
+  image: sdlab/chat-app:dev
+  build:
+    context: ../..
+    dockerfile: platform/docker/Dockerfile
+    target: app
+    args:
+      SYSTEM: 04-chat
+  restart: unless-stopped
+
+# Services reach Valkey and PostgreSQL through `control`, so faults can be injected.
+x-env: &env
+  DATABASE_URL: postgres://lab:${POSTGRES_PASSWORD:-lab-local-only}@control:5440/lab
+  VALKEY_URL: redis://control:6390
+  PUBLIC_URL: http://localhost:${LAB_PORT:-8080}
+
+x-chat: &chat
+  <<: *app
+  command: ["/app/chat"]
+  depends_on:
+    control: { condition: service_healthy }
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_DB: lab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lab-local-only}
+    volumes: ["pgdata:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lab", "-d", "lab"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  control:
+    <<: *app
+    command: ["/app/control"]
+    environment:
+      SYSTEM: 04-chat
+      BASE_URL: http://gateway
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8474/lab/health"]
+      interval: 3s
+      retries: 20
+
+  chat-1:
+    <<: *chat
+    environment: { <<: *env, INSTANCE: chat-1 }
+
+  chat-2:
+    <<: *chat
+    environment: { <<: *env, INSTANCE: chat-2 }
+
+  gateway:
+    image: sdlab/chat-gateway:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: gateway
+      args:
+        SYSTEM: 04-chat
+    # Bound to this machine only: the lab controls are not meant for the network.
+    ports: ["127.0.0.1:${LAB_PORT:-8080}:80"]
+    depends_on:
+      chat-1: { condition: service_healthy }
+      chat-2: { condition: service_healthy }
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--configFile=/etc/traefik/traefik.yml"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Static files for the web page, reached only through the gateway.
+  web:
+    image: sdlab/chat-web:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: web
+      args:
+        SYSTEM: 04-chat
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Unit tests and scenarios, run with the Go toolchain: `lab test`.
+  test:
+    image: sdlab/chat-test:dev
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+      target: build
+      args:
+        SYSTEM: 04-chat
+    profiles: ["tools"]
+    user: nobody
+    command: ["go", "test", "-count=1", "-v", "./..."]
+    environment:
+      CONTROL_URL: http://control:8474
+      GOCACHE: /tmp/gocache
+
+  cli:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["/app/cli"]
+    environment:
+      BASE_URL: http://gateway
+      CONTROL_URL: http://control:8474
+      PUBLIC_URL: http://localhost:${LAB_PORT:-8080}
+      FORCE_COLOR: "1"
+
+volumes:
+  pgdata:

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Design Lab · Chat</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="prompt">$</span> system-design-lab <span class="muted">/ 04 chat</span></div>
+    <div id="health" class="pills" aria-live="polite"></div>
+  </header>
+  <p id="summary" class="summary muted"></p>
+  <nav id="tabs">
+    <button data-tab="play" class="active">Playground</button>
+    <button data-tab="scenarios">Scenarios</button>
+    <button data-tab="load">Load &amp; chaos</button>
+    <button data-tab="design">Design</button>
+    <button data-tab="catalog">Ten systems</button>
+  </nav>
+  <main>
+    <section class="panel diagram-panel">
+      <div class="bar"><h2>Architecture</h2><span id="traffic" class="muted" hidden>Dots illustrate load, not one per request.</span></div>
+      <div class="map-scroll"><div id="diagram"></div></div>
+      <p id="detail" class="detail" aria-live="polite"></p>
+      <div id="services" class="services"></div>
+      <h3>Request path</h3>
+      <ol id="hops" class="hops"><li class="muted">Send a message in either pane to watch it route through PostgreSQL and Valkey Pub/Sub.</li></ol>
+    </section>
+
+    <section data-view="play">
+      <div class="panel">
+        <div class="bar">
+          <h2>Two-pane real-time chat</h2>
+          <div>
+            <button id="btn-reconnect">Reconnect sockets</button>
+            <button id="btn-refresh">Catch up history</button>
+          </div>
+        </div>
+        <p class="muted">Alice and Bob each hold their own WebSocket to <code>chat-1</code> or <code>chat-2</code>. Messages are persisted with a per-conversation <code>seq</code> in PostgreSQL and pushed across instances via Valkey Pub/Sub.</p>
+        <div class="split">
+          <div class="panel" style="margin:0">
+            <div class="bar">
+              <strong>Alice</strong>
+              <span id="alice-status" class="muted">connecting…</span>
+            </div>
+            <div id="alice-feed" class="scroll" style="height:220px;margin:8px 0"></div>
+            <form id="alice-form">
+              <div class="row">
+                <input name="body" required maxlength="4000" placeholder="Message as alice…" style="flex:1">
+                <button class="primary" type="submit">Send</button>
+              </div>
+            </form>
+          </div>
+          <div class="panel" style="margin:0">
+            <div class="bar">
+              <strong>Bob</strong>
+              <span id="bob-status" class="muted">connecting…</span>
+            </div>
+            <div id="bob-feed" class="scroll" style="height:220px;margin:8px 0"></div>
+            <form id="bob-form">
+              <div class="row">
+                <input name="body" required maxlength="4000" placeholder="Message as bob…" style="flex:1">
+                <button class="primary" type="submit">Send</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Presence check</h2>
+        <p class="muted">Online status is stored in Valkey with a 30s TTL. Disconnecting a socket clears it immediately.</p>
+        <form id="presence-form" class="row">
+          <label>User <input name="user" required value="alice" maxlength="64"></label>
+          <button type="submit">Check presence</button>
+        </form>
+        <div id="presence-result" class="muted" style="margin-top:8px"></div>
+      </div>
+    </section>
+
+    <section data-view="scenarios" hidden>
+      <div class="panel">
+        <div class="bar">
+          <h2>Executable scenarios</h2>
+          <button id="run-all" class="primary">Run all</button>
+        </div>
+        <div id="scenarios-list"></div>
+      </div>
+    </section>
+
+    <section data-view="load" hidden>
+      <div class="panel">
+        <h2>Load generator</h2>
+        <form id="load-form" class="row">
+          <label>RPS <input name="rps" type="number" min="1" max="500" value="40"></label>
+          <label>Duration (s) <input name="seconds" type="number" min="1" max="60" value="10"></label>
+          <button type="submit" class="primary">Start load</button>
+          <button type="button" id="load-stop">Stop</button>
+        </form>
+        <div id="load-stats" style="margin-top:12px"></div>
+        <div id="load-chart" style="margin-top:12px"></div>
+      </div>
+      <div class="panel">
+        <h2>Fault injection</h2>
+        <p class="muted">Inject failures into Valkey (<code>cache</code>) or PostgreSQL (<code>database</code>) and watch how the chat system degrades and recovers.</p>
+        <div class="row">
+          <button data-fault="cache:down">Break cache</button>
+          <button data-fault="cache:slow">Slow cache (400ms)</button>
+          <button data-fault="cache:up">Heal cache</button>
+          <button data-fault="database:down">Break database</button>
+          <button data-fault="database:up">Heal database</button>
+        </div>
+        <div id="faults-status" class="muted" style="margin-top:8px"></div>
+      </div>
+    </section>
+
+    <section data-view="design" hidden>
+      <div class="panel">
+        <h2>Key decisions</h2>
+        <div id="decisions"></div>
+      </div>
+      <div class="panel">
+        <h2>Request flows</h2>
+        <div id="flows"></div>
+      </div>
+    </section>
+
+    <section data-view="catalog" hidden>
+      <div class="panel">
+        <h2>Ten systems roadmap</h2>
+        <div class="scroll"><table id="catalog-table"></table></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,49 @@
+### Health check
+GET http://localhost:8080/api/health
+
+### List conversations for alice
+GET http://localhost:8080/api/conversations?user=alice
+
+### Create a 1:1 DM (idempotent)
+POST http://localhost:8080/api/conversations
+Content-Type: application/json
+
+{
+  "members": ["alice", "bob"]
+}
+
+### Create a group conversation
+POST http://localhost:8080/api/conversations
+Content-Type: application/json
+
+{
+  "name": "engineering",
+  "members": ["alice", "bob", "carol"]
+}
+
+### Send a message (idempotent via clientMsgId)
+POST http://localhost:8080/api/messages
+Content-Type: application/json
+
+{
+  "conversationId": "conv_alice_bob",
+  "sender": "alice",
+  "body": "hello from demo.http",
+  "clientMsgId": "demo-1"
+}
+
+### Fetch messages for bob (offline catch-up)
+GET http://localhost:8080/api/conversations/conv_alice_bob/messages?user=bob&after_seq=0&limit=50
+
+### Acknowledge read up to seq 1
+POST http://localhost:8080/api/conversations/conv_alice_bob/ack
+Content-Type: application/json
+
+{
+  "user": "bob",
+  "seq": 1,
+  "kind": "read"
+}
+
+### Check presence
+GET http://localhost:8080/api/presence/alice

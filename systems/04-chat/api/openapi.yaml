@@ -1,0 +1,207 @@
+openapi: 3.1.0
+info:
+  title: Chat Service API
+  version: 0.1.0
+  description: Real-time 1:1 and group messaging with per-conversation ordering, idempotent sends, presence, and offline catch-up.
+
+paths:
+  /api/health:
+    get:
+      summary: Service health, dependency status, and live counters
+      responses:
+        "200":
+          description: Healthy or degraded status
+        "503":
+          description: Critical dependency down
+
+  /api/conversations:
+    get:
+      summary: List conversations for a user
+      parameters:
+        - name: user
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of conversations with unread counts and last message
+        "400":
+          description: Invalid or missing user
+        "503":
+          description: Database unavailable
+    post:
+      summary: Create a 1:1 direct message or group conversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [members]
+              properties:
+                name:
+                  type: string
+                  description: Optional group name; omit for 1:1 DM
+                members:
+                  type: array
+                  items:
+                    type: string
+                  minItems: 2
+                  maxItems: 50
+      responses:
+        "200":
+          description: Existing 1:1 conversation returned idempotently
+        "201":
+          description: Conversation created
+        "400":
+          description: Invalid members or name
+        "503":
+          description: Database unavailable
+
+  /api/conversations/{id}/messages:
+    get:
+      summary: Fetch ordered messages in a conversation (supports offline catch-up via after_seq)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: user
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: after_seq
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: Ordered list of messages
+        "400":
+          description: Invalid parameters
+        "403":
+          description: User is not a member of the conversation
+        "404":
+          description: Conversation not found
+        "503":
+          description: Database unavailable
+
+  /api/conversations/{id}/ack:
+    post:
+      summary: Acknowledge delivery or read up to a sequence number
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, seq]
+              properties:
+                user:
+                  type: string
+                seq:
+                  type: integer
+                  minimum: 1
+                kind:
+                  type: string
+                  enum: [delivered, read]
+                  default: read
+      responses:
+        "200":
+          description: Watermark updated
+        "400":
+          description: Invalid input
+        "403":
+          description: User is not a member
+        "404":
+          description: Conversation not found
+        "503":
+          description: Database unavailable
+
+  /api/messages:
+    post:
+      summary: Send a message to a conversation (idempotent via clientMsgId)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, sender, body]
+              properties:
+                conversationId:
+                  type: string
+                sender:
+                  type: string
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                clientMsgId:
+                  type: string
+                  maxLength: 128
+      responses:
+        "200":
+          description: Duplicate clientMsgId; original message returned
+        "201":
+          description: Message persisted and broadcast
+        "400":
+          description: Invalid payload
+        "403":
+          description: Sender is not a member of the conversation
+        "404":
+          description: Conversation not found
+        "503":
+          description: Database unavailable
+
+  /api/presence/{user}:
+    get:
+      summary: Check whether a user is currently online
+      parameters:
+        - name: user
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Online status and instance if online
+        "400":
+          description: Invalid user
+        "503":
+          description: Presence store (Valkey) unavailable
+
+  /ws:
+    get:
+      summary: Upgrade to WebSocket for real-time message, receipt, and presence events
+      parameters:
+        - name: user
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "101":
+          description: Switching Protocols to WebSocket
+        "400":
+          description: Missing or invalid user or upgrade headers

@@ -1,0 +1,59 @@
+# Edge routes: balances the two chat instances (HTTP + WebSocket), exposes lab controls,
+# and passes page requests to the static file server.
+http:
+  routers:
+    page:
+      rule: "Path(`/`) || PathPrefix(`/assets/`) || Path(`/favicon.ico`)"
+      priority: 100
+      service: web
+    ws:
+      rule: "Path(`/ws`)"
+      priority: 95
+      service: chat
+    api:
+      rule: "PathPrefix(`/api/`)"
+      priority: 90
+      service: chat
+      middlewares: [limit-body]
+    lab:
+      rule: "PathPrefix(`/lab/`)"
+      priority: 90
+      service: control
+      middlewares: [limit-body]
+
+  middlewares:
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: no-referrer
+        contentSecurityPolicy: "default-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'"
+    limit-body:
+      buffering:
+        maxRequestBodyBytes: 32768
+
+  services:
+    chat:
+      loadBalancer:
+        serversTransport: quick
+        healthCheck:
+          path: /api/health
+          interval: 2s
+          timeout: 1s
+        servers:
+          - url: "http://chat-1:3000"
+          - url: "http://chat-2:3000"
+    web:
+      loadBalancer:
+        servers:
+          - url: "http://web:80"
+    control:
+      loadBalancer:
+        servers:
+          - url: "http://control:8474"
+
+  serversTransports:
+    quick:
+      # Without this a custom transport keeps almost no connections open and reconnects constantly.
+      maxIdleConnsPerHost: 200
+      forwardingTimeouts:
+        dialTimeout: 1s
